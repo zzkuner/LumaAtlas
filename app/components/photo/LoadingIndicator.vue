@@ -150,10 +150,13 @@ const loadingVariants = {
                 {{
                   loadingState.isHeic
                     ? $t('viewer.photoload.loadingHEIC')
-                    : $t('viewer.photoload.loading')
+                    : $t('viewer.photoload.loadingOriginal')
                 }}
               </p>
-              <span class="text-xs text-white/60 tabular-nums">
+              <span
+                v-if="loadingState.bytesTotal > 0"
+                class="text-xs text-white/60 tabular-nums"
+              >
                 {{ Math.round(loadingState.progress) }}%
               </span>
             </div>

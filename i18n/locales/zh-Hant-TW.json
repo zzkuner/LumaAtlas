@@ -227,6 +227,7 @@
       "converting": "正在轉換中...",
       "loadingWebGL": "正在載入 WebGL...",
       "loadingHEIC": "HEIC 圖片載入中...",
+      "loadingOriginal": "正在載入原圖",
       "loadingTexture": "正在建立紋理"
     }
   },

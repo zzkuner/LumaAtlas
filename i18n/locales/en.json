@@ -360,6 +360,7 @@
       "converting": "Converting...",
       "loadingWebGL": "Loading WebGL...",
       "loadingHEIC": "Loading HEIC image...",
+      "loadingOriginal": "Loading original photo",
       "loadingTexture": "Building texture"
     }
   },

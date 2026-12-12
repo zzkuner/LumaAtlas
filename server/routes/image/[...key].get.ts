@@ -15,6 +15,7 @@ export default eventHandler(async (event) => {
     throw createError({ statusCode: 404, statusMessage: 'Photo not found' })
   }
   setHeader(event, 'Content-Type', storageContentType(key))
+  setHeader(event, 'Content-Length', photo.length)
   logger.chrono.info('Serve image from key', key)
   return photo
 })

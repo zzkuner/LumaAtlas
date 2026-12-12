@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { WebGLImageViewer } from '@chronoframe/webgl-image'
+import { LoadingState, WebGLImageViewer } from '@chronoframe/webgl-image'
 import type { LoadingIndicatorRef } from './LoadingIndicator.vue'
 import type { ImageLoaderManager } from '~/libs/image-loader-manager'
 import type { PhotoThumbnailVariant } from '~~/shared/types/photo'
@@ -149,7 +149,16 @@ watch(
 // 初始加载
 loadImage()
 
-const handleWebGLStateChange = useWebGLWorkState(props.loadingIndicatorRef)
+const updateWebGLState = useWebGLWorkState(props.loadingIndicatorRef)
+const handleWebGLStateChange = (
+  isLoading: boolean,
+  state?: LoadingState,
+  quality?: 'high' | 'medium' | 'low' | 'unknown',
+) => {
+  if (state === LoadingState.COMPLETE) highResRendered.value = true
+  if (state === LoadingState.ERROR) hasError.value = true
+  updateWebGLState(isLoading, state, quality)
+}
 
 // 处理缩放状态变化
 const handleZoomChange = (originalScale: number, relativeScale: number) => {

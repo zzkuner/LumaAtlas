@@ -66,8 +66,17 @@ export class ImageLoaderManager {
   ): Promise<ImageLoaderResult> {
     const { onProgress, onError, onUpdateLoadingState } = callbacks
 
+    const cached = normalImageCache.get(src)
+    if (cached) {
+      onUpdateLoadingState?.({ isVisible: false })
+      return { blobSrc: cached.blobSrc }
+    }
+
     onUpdateLoadingState?.({
       isVisible: true,
+      progress: 0,
+      bytesLoaded: 0,
+      bytesTotal: 0,
     })
 
     return new Promise((resolve, reject) => {
@@ -85,6 +94,7 @@ export class ImageLoaderManager {
                 onUpdateLoadingState?.({
                   isVisible: false,
                 })
+                reject(new Error('Invalid image data'))
                 return
               }
 
@@ -119,6 +129,8 @@ export class ImageLoaderManager {
               bytesLoaded: event.loaded,
               bytesTotal: event.total,
             })
+          } else {
+            onUpdateLoadingState?.({ bytesLoaded: event.loaded, bytesTotal: 0 })
           }
         }
 
@@ -164,7 +176,7 @@ export class ImageLoaderManager {
       isVisible: false,
     })
     return {
-      blobSrc: originalUrl,
+      blobSrc: url,
     }
   }
 

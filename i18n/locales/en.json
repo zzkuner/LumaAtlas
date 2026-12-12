@@ -361,6 +361,8 @@
       "loadingWebGL": "Loading WebGL...",
       "loadingHEIC": "Loading HEIC image...",
       "loadingOriginal": "Loading original photo",
+      "originalLoadError": "Could not load original photo",
+      "originalFailedPreview": "Could not load original photo; showing preview",
       "loadingTexture": "Building texture"
     }
   },

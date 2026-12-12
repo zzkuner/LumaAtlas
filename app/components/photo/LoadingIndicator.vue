@@ -100,11 +100,9 @@ const loadingVariants = {
           <template v-if="loadingState.isError">
             <p class="text-xs font-medium text-red-400">
               {{
-                loadingState.errorMessage || $t('viewer.photoload.loadError')
+                loadingState.errorMessage ||
+                $t('viewer.photoload.originalLoadError')
               }}
-            </p>
-            <p class="text-xs text-white/70">
-              {{ $t('viewer.photoload.loading') }}
             </p>
           </template>
 

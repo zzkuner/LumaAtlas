@@ -228,6 +228,8 @@
       "loadingWebGL": "正在載入 WebGL...",
       "loadingHEIC": "HEIC 圖片載入中...",
       "loadingOriginal": "正在載入原圖",
+      "originalLoadError": "原圖載入失敗",
+      "originalFailedPreview": "原圖載入失敗，目前顯示預覽圖",
       "loadingTexture": "正在建立紋理"
     }
   },

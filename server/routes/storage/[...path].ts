@@ -34,10 +34,6 @@ export default defineEventHandler(async (event) => {
   const manager = getStorageManager()
   const provider = manager.getProvider()
 
-  if ((provider as any).config?.provider !== 'local') {
-    throw createError({ statusCode: 404, statusMessage: 'Not Found' })
-  }
-
   const p = getRouterParam(event, 'path') || ''
   const relPathRaw = Array.isArray(p) ? p.join('/') : p
   // handle CJK characters in URL
@@ -48,6 +44,11 @@ export default defineEventHandler(async (event) => {
     .replace(/^\/+/, '')
 
   const relPath = await assertPhotoAssetAccess(event, unsafeRelPath)
+
+  if (provider.config?.provider !== 'local') {
+    const encodedKey = relPath.split('/').map(encodeURIComponent).join('/')
+    return sendRedirect(event, `/image/${encodedKey}`, 302)
+  }
 
   const basePath = (provider as any).config.basePath as string
 

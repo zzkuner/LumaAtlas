@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { r2DeliverySchema, type R2StorageConfig } from '~~/shared/types/storage'
 import { r2AssetUrl, r2DeliveryMode } from '~~/shared/utils/r2-delivery'
+import { probeR2Image, R2ImageProbeError } from '~/utils/r2-image-probe'
 
 const props = defineProps<{
   providerId: number
@@ -72,32 +73,27 @@ async function checkDirect() {
   error.value = ''
   try {
     const start = performance.now()
-    const image = new Image()
-    if (settings.deliveryMode === 'direct') image.crossOrigin = 'anonymous'
-    image.referrerPolicy = 'no-referrer'
-    image.src = r2AssetUrl(props.previewKey, settings.cdnUrl)
-    let timeout: ReturnType<typeof setTimeout> | undefined
-    try {
-      await Promise.race([
-        image.decode(),
-        new Promise<never>((_, reject) => {
-          timeout = setTimeout(reject, 10000)
-        }),
-      ])
-    } finally {
-      clearTimeout(timeout)
-    }
+    await probeR2Image(
+      r2AssetUrl(props.previewKey, settings.cdnUrl),
+      settings.deliveryMode === 'direct',
+    )
     elapsed.value = Math.round(performance.now() - start)
     return true
-  } catch {
-    if (settings.deliveryMode === 'preview') {
-      error.value = '图片加载失败，请检查域名是否绑定到当前存储桶。'
-      return false
-    }
-    error.value =
-      '缩略图读取失败。请确认域名已绑定此桶，并在 R2 跨域规则中允许 ' +
-      window.location.origin +
-      ' 的 GET 请求。'
+  } catch (failure) {
+    if (failure instanceof R2ImageProbeError && failure.code === 'timeout')
+      error.value = '测试超过 20 秒，请检查网络后重试。超时不代表跨域配置错误。'
+    else if (failure instanceof R2ImageProbeError && failure.code === 'http')
+      error.value = `图片域名返回 HTTP ${failure.status}，请检查存储桶绑定、文件路径和访问权限。`
+    else if (failure instanceof R2ImageProbeError && failure.code === 'image')
+      error.value =
+        settings.deliveryMode === 'direct'
+          ? '跨域读取成功，但返回内容无法解码为图片，请检查文件是否有效。'
+          : '图片无法加载，请检查图片域名、文件和网络。'
+    else
+      error.value =
+        '浏览器未能读取图片，可能是网络或跨域限制。请确认 R2 允许 ' +
+        window.location.origin +
+        ' 的 GET 请求；修改规则后清除图片域名的 Cloudflare 缓存，再重试。'
     return false
   } finally {
     checking.value = false

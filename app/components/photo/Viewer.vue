@@ -85,9 +85,8 @@ const loadPhotoReactions = async (photoId: string) => {
 }
 
 // LivePhoto state
-const isLivePhotoHovering = ref(false)
 const isLivePhotoPlaying = ref(false)
-const isLivePhotoTouching = ref(false)
+let liveTouch: { x: number; y: number } | undefined
 const isLivePhotoMuted = ref(true)
 
 const toggleLivePhotoMuted = () => {
@@ -109,14 +108,7 @@ const openShareModal = () => {
 const closeShareModal = () => {
   showShareModal.value = false
 }
-const touchCount = ref(0)
-const livePhotoVideoBlob = ref<Blob | null>(null)
-const livePhotoVideoBlobUrl = ref<string | null>(null)
 const livePhotoVideoRef = useDomRef()
-const longPressTimer = ref<NodeJS.Timeout | null>(null)
-
-// Import LivePhoto processor
-const { convertMovToMp4, getProcessingState } = useLivePhotoProcessor()
 
 // Computed
 const currentPhoto = computed(() => props.photos[props.currentIndex])
@@ -127,12 +119,15 @@ const sharingEnabled = computed(
     (isAdmin.value || getSetting('publishing:sharing.enabled') !== false),
 )
 
-// LivePhoto processing state
-const livePhotoProcessingState = computed(() => {
-  return currentPhoto.value
-    ? getProcessingState(currentPhoto.value.id)
-    : ref(null)
-})
+const {
+  videoUrl: livePhotoVideoBlobUrl,
+  processingState: livePhotoProcessingState,
+  request: requestLivePhoto,
+  cancel: cancelPlayback,
+} = useLivePhotoPreview(
+  () => (props.isOpen ? currentPhoto.value : undefined),
+  () => playLivePhotoVideo(),
+)
 
 // 当 PhotoViewer 关闭时重置状态
 watch(
@@ -155,19 +150,8 @@ watch(
       confettiTriggerCount.value = 0
 
       // Reset LivePhoto state
-      isLivePhotoHovering.value = false
       isLivePhotoPlaying.value = false
-      isLivePhotoTouching.value = false
-      touchCount.value = 0
-      if (longPressTimer.value) {
-        clearTimeout(longPressTimer.value)
-        longPressTimer.value = null
-      }
-      if (livePhotoVideoBlobUrl.value) {
-        URL.revokeObjectURL(livePhotoVideoBlobUrl.value)
-        livePhotoVideoBlobUrl.value = null
-      }
-      livePhotoVideoBlob.value = null
+      liveTouch = undefined
 
       if (zoomLevelTimer.value) {
         clearTimeout(zoomLevelTimer.value)
@@ -177,10 +161,6 @@ watch(
       document.body.style.overflow = ''
     } else {
       document.body.style.overflow = 'hidden'
-      // Process current LivePhoto when viewer opens
-      nextTick(() => {
-        processCurrentLivePhoto()
-      })
     }
   },
   { immediate: true },
@@ -203,18 +183,7 @@ watch(
 
     // Reset LivePhoto state when switching photos
     isLivePhotoPlaying.value = false
-    isLivePhotoHovering.value = false
-    isLivePhotoTouching.value = false
-    touchCount.value = 0
-    if (longPressTimer.value) {
-      clearTimeout(longPressTimer.value)
-      longPressTimer.value = null
-    }
-
-    // Process new current LivePhoto
-    nextTick(() => {
-      processCurrentLivePhoto()
-    })
+    liveTouch = undefined
   },
 )
 
@@ -284,25 +253,6 @@ const handleImageLoaded = () => {
 }
 
 // LivePhoto processing and playback functions
-const processCurrentLivePhoto = async () => {
-  const photo = currentPhoto.value
-  if (!photo || !photo.isLivePhoto || !photo.livePhotoVideoUrl) return
-
-  try {
-    const blob = await convertMovToMp4(photo.livePhotoVideoUrl, photo.id)
-    if (blob) {
-      livePhotoVideoBlob.value = blob
-      // Clean up previous blob URL
-      if (livePhotoVideoBlobUrl.value) {
-        URL.revokeObjectURL(livePhotoVideoBlobUrl.value)
-      }
-      livePhotoVideoBlobUrl.value = URL.createObjectURL(blob)
-    }
-  } catch (error) {
-    console.error('Failed to process LivePhoto in viewer:', error)
-  }
-}
-
 const playLivePhotoVideo = () => {
   if (!livePhotoVideoRef.value || !livePhotoVideoBlobUrl.value) return
 
@@ -321,6 +271,7 @@ const playLivePhotoVideo = () => {
 }
 
 const stopLivePhotoVideo = () => {
+  cancelPlayback()
   const wasPlaying = isLivePhotoPlaying.value
 
   if (livePhotoVideoRef.value && !livePhotoVideoRef.value.paused) {
@@ -335,97 +286,31 @@ const stopLivePhotoVideo = () => {
   isLivePhotoPlaying.value = false
 }
 
-const handleLivePhotoMouseEnter = () => {
-  if (
-    !isMobile.value &&
-    currentPhoto.value?.isLivePhoto &&
-    livePhotoVideoBlobUrl.value
-  ) {
-    isLivePhotoHovering.value = true
-    playLivePhotoVideo()
-  }
-}
-
-const handleLivePhotoMouseLeave = () => {
-  if (!isMobile.value) {
-    isLivePhotoHovering.value = false
-    stopLivePhotoVideo()
-  }
-}
-
 const handleLivePhotoTouchStart = (event: TouchEvent) => {
-  if (
-    isMobile.value &&
-    currentPhoto.value?.isLivePhoto &&
-    livePhotoVideoBlobUrl.value
-  ) {
-    touchCount.value = event.touches.length
-
-    // Only handle single finger touch to avoid conflicts with pinch-to-zoom
-    if (event.touches.length === 1) {
-      // Check if the touch target is an interactive element (button, etc.)
-      const target = event.target as HTMLElement
-      const isInteractiveElement =
-        target.closest('button') ||
-        target.closest('[role="button"]') ||
-        target.classList.contains('pointer-events-auto')
-
-      // Don't prevent default for interactive elements to allow clicks
-      if (!isInteractiveElement) {
-        // Prevent browser's default long-press actions (context menu, image save dialog, etc.)
-        event.preventDefault()
-        isLivePhotoTouching.value = true
-
-        // Set a 500ms timer before starting playback
-        longPressTimer.value = setTimeout(() => {
-          // Double check: only play if still single touch and touching
-          if (
-            isLivePhotoTouching.value &&
-            touchCount.value === 1 &&
-            !isImageZoomed.value
-          ) {
-            playLivePhotoVideo()
-          }
-        }, 350)
-      }
-    }
-  }
+  if (!isMobile.value || !currentPhoto.value?.livePhotoVideoUrl) return
+  const touch = event.touches[0]
+  if (!touch || event.touches.length !== 1 || isImageZoomed.value)
+    return handleLivePhotoTouchEnd()
+  if ((event.target as HTMLElement).closest('button, [role="button"]')) return
+  liveTouch = { x: touch.clientX, y: touch.clientY }
+  requestLivePhoto(350)
 }
 
 const handleLivePhotoTouchEnd = () => {
-  if (isMobile.value) {
-    touchCount.value = 0
-    isLivePhotoTouching.value = false
-
-    // Clear the long press timer
-    if (longPressTimer.value) {
-      clearTimeout(longPressTimer.value)
-      longPressTimer.value = null
-    }
-
-    // Stop video playback
-    stopLivePhotoVideo()
-  }
+  if (!liveTouch) return
+  liveTouch = undefined
+  stopLivePhotoVideo()
 }
 
 const handleLivePhotoTouchMove = (event: TouchEvent) => {
-  if (isMobile.value && isLivePhotoTouching.value) {
-    touchCount.value = event.touches.length
-
-    // If user adds more fingers (pinch-to-zoom), cancel LivePhoto playback
-    if (event.touches.length > 1) {
-      isLivePhotoTouching.value = false
-
-      // Clear the long press timer
-      if (longPressTimer.value) {
-        clearTimeout(longPressTimer.value)
-        longPressTimer.value = null
-      }
-
-      // Stop video playback
-      stopLivePhotoVideo()
-    }
-  }
+  if (!liveTouch) return
+  const touch = event.touches[0]
+  if (
+    !touch ||
+    event.touches.length !== 1 ||
+    Math.hypot(touch.clientX - liveTouch.x, touch.clientY - liveTouch.y) > 10
+  )
+    handleLivePhotoTouchEnd()
 }
 
 const handleLivePhotoVideoEnded = () => {
@@ -434,7 +319,7 @@ const handleLivePhotoVideoEnded = () => {
     navigator.vibrate(30) // Shorter vibration for end
   }
 
-  // Video ended naturally, keep it visible but reset to beginning
+  isLivePhotoPlaying.value = false
   if (livePhotoVideoRef.value) {
     livePhotoVideoRef.value.currentTime = 0
   }
@@ -557,17 +442,6 @@ onUnmounted(() => {
     clearTimeout(zoomLevelTimer.value)
     zoomLevelTimer.value = null
   }
-
-  if (longPressTimer.value) {
-    clearTimeout(longPressTimer.value)
-    longPressTimer.value = null
-  }
-
-  // Clean up LivePhoto blob URL
-  if (livePhotoVideoBlobUrl.value) {
-    URL.revokeObjectURL(livePhotoVideoBlobUrl.value)
-    livePhotoVideoBlobUrl.value = null
-  }
 })
 
 // Swiper modules
@@ -631,15 +505,26 @@ const swiperModules = [Navigation, Keyboard, Virtual]
                   </div>
 
                   <!-- LivePhoto 标志 -->
-                  <PhotoLivePhotoIndicator
+                  <button
                     v-if="currentPhoto?.isLivePhoto"
-                    :class="isMobile ? 'cursor-default' : 'cursor-pointer'"
-                    :photo="currentPhoto"
-                    :is-video-playing="isLivePhotoPlaying"
-                    :processing-state="livePhotoProcessingState?.value || null"
-                    @mouseenter="handleLivePhotoMouseEnter"
-                    @mouseleave="handleLivePhotoMouseLeave"
-                  />
+                    type="button"
+                    class="pointer-events-auto inline-flex h-9 cursor-pointer items-center"
+                    :aria-label="$t('ui.livePhoto')"
+                    :aria-pressed="isLivePhotoPlaying"
+                    @mouseenter="!isMobile && requestLivePhoto(250)"
+                    @mouseleave="!isMobile && stopLivePhotoVideo()"
+                    @click="
+                      isLivePhotoPlaying
+                        ? stopLivePhotoVideo()
+                        : requestLivePhoto()
+                    "
+                  >
+                    <PhotoLivePhotoIndicator
+                      :photo="currentPhoto"
+                      :is-video-playing="isLivePhotoPlaying"
+                      :processing-state="livePhotoProcessingState"
+                    />
+                  </button>
 
                   <!-- 静音图标 -->
                   <div

@@ -33,12 +33,18 @@ const containerWidth = ref(0)
 
 const isHovering = ref(false)
 const isVideoPlaying = ref(false)
-const isVideoLoaded = ref(false)
-const videoBlob = ref<Blob | null>(null)
-const videoBlobUrl = ref<string | null>(null)
-const { convertMovToMp4, getProcessingState } = useLivePhotoProcessor()
+const {
+  videoUrl: videoBlobUrl,
+  processingState,
+  request: requestLivePhoto,
+  cancel: cancelPlayback,
+} = useLivePhotoPreview(
+  () => props.photo,
+  () => playLivePhotoVideo(),
+)
 
 const isTouching = ref(false)
+let longPressed = false
 const touchCount = ref(0)
 const longPressTimer = ref<NodeJS.Timeout | null>(null)
 const initialTouchPos = ref<{ x: number; y: number } | null>(null)
@@ -46,8 +52,6 @@ const isMobile = useMediaQuery('(max-width: 768px)')
 
 const resizeObserverRef = ref<ResizeObserver | null>(null)
 const intersectionObserverRef = ref<IntersectionObserver | null>(null)
-
-const processingState = getProcessingState(props.photo.id)
 
 const naturalAspectRatio = computed(() => {
   const ratio = Number(props.photo.aspectRatio)
@@ -143,21 +147,13 @@ const handleImageError = () => {
 }
 
 // LivePhoto video handling - 优化的交互逻辑
-const handleMouseEnter = async () => {
+const handleMouseEnter = () => {
   // Skip mouse events on mobile devices
   if (isMobile.value) return
 
   isHovering.value = true
 
-  if (!props.photo.isLivePhoto || !props.photo.livePhotoVideoUrl) return
-
-  // 如果视频已准备好，立即播放
-  if (videoBlob.value && videoBlobUrl.value && isVideoLoaded.value) {
-    playLivePhotoVideo()
-  } else if (!processingState.value?.isProcessing) {
-    // 如果视频还未处理，立即开始处理
-    processLivePhotoWhenVisible()
-  }
+  requestLivePhoto(250)
 }
 
 const handleMouseLeave = () => {
@@ -165,6 +161,7 @@ const handleMouseLeave = () => {
   if (isMobile.value) return
 
   isHovering.value = false
+  cancelPlayback()
   if (videoRef.value && !videoRef.value.paused) {
     videoRef.value.pause()
     videoRef.value.currentTime = 0
@@ -257,7 +254,13 @@ const handleVideoEnded = () => {
 
 // Mobile touch handlers for LivePhoto
 const handleTouchStart = (event: TouchEvent) => {
-  if (!isMobile.value || !props.photo.isLivePhoto || !videoBlobUrl.value) return
+  if (
+    !isMobile.value ||
+    !props.photo.isLivePhoto ||
+    !props.photo.livePhotoVideoUrl
+  )
+    return
+  longPressed = false
 
   touchCount.value = event.touches.length
 
@@ -272,7 +275,8 @@ const handleTouchStart = (event: TouchEvent) => {
       longPressTimer.value = setTimeout(() => {
         // Double check: only play if still single touch and touching
         if (isTouching.value && touchCount.value === 1) {
-          playLivePhotoVideo()
+          longPressed = true
+          requestLivePhoto()
         }
       }, 350)
     }
@@ -311,6 +315,7 @@ const handleTouchEnd = () => {
 }
 
 const cancelLivePhotoTouch = () => {
+  cancelPlayback()
   const wasPlaying = isVideoPlaying.value
 
   touchCount.value = 0
@@ -345,7 +350,11 @@ const cancelLivePhotoTouch = () => {
 // Handle click events - prevent opening viewer when video is playing
 const handleClick = (event: Event) => {
   // On mobile, if video is playing or user is touching, don't open the viewer
-  if (isMobile.value && (isVideoPlaying.value || isTouching.value)) {
+  if (
+    isMobile.value &&
+    (longPressed || isVideoPlaying.value || isTouching.value)
+  ) {
+    longPressed = false
     event.preventDefault()
     event.stopPropagation()
     return
@@ -361,42 +370,6 @@ const handleClick = (event: Event) => {
   // On desktop, always allow opening the viewer
   // Otherwise, open the viewer
   emit('openViewer', props.index)
-}
-
-// 智能LivePhoto处理：基于可见性和用户行为
-const processLivePhotoWhenVisible = async () => {
-  if (
-    !props.photo.isLivePhoto ||
-    !props.photo.livePhotoVideoUrl ||
-    !isVisible.value
-  )
-    return
-
-  try {
-    // 使用优化的转换函数，支持重试和缓存
-    const blob = await convertMovToMp4(
-      props.photo.livePhotoVideoUrl,
-      props.photo.id,
-    )
-
-    if (blob) {
-      videoBlob.value = blob
-      // Clean up previous blob URL
-      if (videoBlobUrl.value) {
-        URL.revokeObjectURL(videoBlobUrl.value)
-      }
-      videoBlobUrl.value = URL.createObjectURL(blob)
-      isVideoLoaded.value = true
-
-      // 预热视频元素以提高播放性能
-      if (videoRef.value) {
-        videoRef.value.load()
-      }
-    }
-  } catch (error) {
-    console.error('Failed to process LivePhoto:', error)
-    // 错误状态会通过processingState反映出来
-  }
 }
 
 const formatExposureTime = (
@@ -477,12 +450,7 @@ onMounted(() => {
                 date: props.photo.dateTaken || new Date().toISOString(),
               })
 
-              // Process LivePhoto when it becomes visible
-              if (newVisibility) {
-                nextTick(() => {
-                  processLivePhotoWhenVisible()
-                })
-              }
+              if (!newVisibility) cancelPlayback()
             }
           })
         },
@@ -511,11 +479,6 @@ onUnmounted(() => {
   if (longPressTimer.value) {
     clearTimeout(longPressTimer.value)
     longPressTimer.value = null
-  }
-
-  // Clean up video blob URL
-  if (videoBlobUrl.value) {
-    URL.revokeObjectURL(videoBlobUrl.value)
   }
 })
 </script>
@@ -602,15 +565,6 @@ onUnmounted(() => {
             delay: isVideoPlaying ? 0.05 : 0,
           }"
           @ended="handleVideoEnded"
-          @loadeddata="
-            () => {
-              // 视频加载完成后预热
-              if (videoRef && !isVideoPlaying) {
-                videoRef.currentTime = 0.1
-                videoRef.pause()
-              }
-            }
-          "
         />
       </div>
 

@@ -91,9 +91,6 @@ const isCompactGallery = useMediaQuery('(max-width: 639px)')
 const { width: viewportWidth } = useWindowSize()
 const galleryElement = ref<HTMLElement | null>(null)
 const { width: galleryWidth } = useElementSize(galleryElement)
-const { batchProcessLivePhotos } = useLivePhotoProcessor()
-
-const processedBatch = ref(new Set<string>())
 const asRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -311,40 +308,6 @@ const handleVisibilityChange = ({
     visiblePhotos.value.delete(index)
   }
   updateDateRange()
-
-  // Process LivePhotos for visible photos
-  nextTick(() => {
-    processVisibleLivePhotos()
-  })
-}
-
-// Process LivePhotos for currently visible photos
-const processVisibleLivePhotos = async () => {
-  const visiblePhotosArray = Array.from(visiblePhotos.value)
-  const livePhotosToProcess = visiblePhotosArray
-    .map((index) => displayPhotos.value[index])
-    .filter(
-      (photo): photo is Photo =>
-        photo != null &&
-        photo.isLivePhoto === 1 &&
-        Boolean(photo.livePhotoVideoUrl) &&
-        !processedBatch.value.has(photo.id),
-    )
-
-  if (livePhotosToProcess.length === 0) return
-
-  // Mark as processed to avoid reprocessing
-  livePhotosToProcess.forEach((photo) => {
-    processedBatch.value.add(photo.id)
-  })
-
-  // Start background processing
-  batchProcessLivePhotos(
-    livePhotosToProcess.map((photo) => ({
-      id: photo.id,
-      livePhotoVideoUrl: photo.livePhotoVideoUrl!,
-    })),
-  )
 }
 
 const visibleCities = ref<string>()

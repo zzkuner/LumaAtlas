@@ -1,4 +1,4 @@
-import { ref, computed } from 'vue'
+import { ref, computed, readonly } from 'vue'
 
 interface LivePhotoProcessingState {
   isProcessing: boolean
@@ -13,6 +13,7 @@ interface LivePhotoProcessingState {
 const processedLivePhotos = ref<Map<string, LivePhotoProcessingState>>(
   new Map(),
 )
+const pending = new Map<string, Promise<Blob | null>>()
 
 export const useLivePhotoProcessor = () => {
   /**
@@ -20,7 +21,18 @@ export const useLivePhotoProcessor = () => {
    * @param movUrl MOV 文件的 URL
    * @param photoId 照片 ID
    */
-  const convertMovToMp4 = async (
+  const convertMovToMp4 = (movUrl: string, photoId: string) => {
+    const existing = pending.get(photoId)
+    if (existing) return existing
+    const task = fetchVideo(movUrl, photoId).finally(() => {
+      pending.delete(photoId)
+      cleanupExpiredCache()
+    })
+    pending.set(photoId, task)
+    return task
+  }
+
+  const fetchVideo = async (
     movUrl: string,
     photoId: string,
   ): Promise<Blob | null> => {
@@ -37,24 +49,6 @@ export const useLivePhotoProcessor = () => {
         now - existing.lastProcessed < cacheExpiry
       ) {
         return existing.mp4Blob
-      }
-
-      if (existing.isProcessing) {
-        // 使用Promise而不是轮询，提高性能
-        return new Promise((resolve) => {
-          const timeout = setTimeout(() => {
-            resolve(null) // 超时返回null
-          }, 30000) // 30秒超时
-
-          const checkInterval = setInterval(() => {
-            const current = processedLivePhotos.value.get(photoId)
-            if (current && !current.isProcessing) {
-              clearInterval(checkInterval)
-              clearTimeout(timeout)
-              resolve(current.mp4Blob)
-            }
-          }, 100)
-        })
       }
     }
 
@@ -92,12 +86,7 @@ export const useLivePhotoProcessor = () => {
 
       const response = await fetch(movUrl, {
         signal: controller.signal,
-        headers: {
-          'Cache-Control': 'max-age=3600', // 缓存1小时
-        },
-      })
-
-      clearTimeout(timeoutId)
+      }).finally(() => clearTimeout(timeoutId))
 
       if (!response.ok) {
         throw new Error(
@@ -159,9 +148,7 @@ export const useLivePhotoProcessor = () => {
         }
         video.src = videoUrl
         video.load()
-      })
-
-      URL.revokeObjectURL(videoUrl)
+      }).finally(() => URL.revokeObjectURL(videoUrl))
       updateProgress(95)
 
       // 成功完成
@@ -192,7 +179,7 @@ export const useLivePhotoProcessor = () => {
         const retryDelay = Math.min(1000 * Math.pow(2, currentRetry), 5000)
         await new Promise((resolve) => setTimeout(resolve, retryDelay))
 
-        return convertMovToMp4(movUrl, photoId) // 递归重试
+        return fetchVideo(movUrl, photoId)
       }
 
       // 最终失败
@@ -300,7 +287,7 @@ export const useLivePhotoProcessor = () => {
   const cleanupExpiredCache = () => {
     const now = Date.now()
     const cacheExpiry = 24 * 60 * 60 * 1000 // 24小时
-    const maxCacheSize = 50 // 最大缓存50个LivePhoto
+    const maxCacheSize = 8
 
     const entries = Array.from(processedLivePhotos.value.entries())
     const expiredEntries: string[] = []
@@ -325,7 +312,10 @@ export const useLivePhotoProcessor = () => {
     // 如果缓存仍然太大，清理最老的条目
     if (processedLivePhotos.value.size > maxCacheSize) {
       const sortedEntries = entries
-        .filter(([photoId]) => !expiredEntries.includes(photoId))
+        .filter(
+          ([photoId]) =>
+            !pending.has(photoId) && !expiredEntries.includes(photoId),
+        )
         .sort((a, b) => (a[1].lastProcessed || 0) - (b[1].lastProcessed || 0))
 
       const toRemove = sortedEntries.slice(
@@ -339,10 +329,6 @@ export const useLivePhotoProcessor = () => {
         processedLivePhotos.value.delete(photoId)
       })
     }
-
-    console.log(
-      `Cleaned up ${expiredEntries.length} expired LivePhoto cache entries`,
-    )
   }
 
   /**
@@ -387,11 +373,6 @@ export const useLivePhotoProcessor = () => {
     })
     processedLivePhotos.value.clear()
     console.log('All LivePhoto cache cleared')
-  }
-
-  // 定期清理过期缓存（每10分钟）
-  if (typeof window !== 'undefined') {
-    setInterval(cleanupExpiredCache, 10 * 60 * 1000)
   }
 
   return {

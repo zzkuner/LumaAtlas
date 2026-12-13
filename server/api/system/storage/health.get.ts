@@ -1,4 +1,4 @@
-import { desc, isNotNull } from 'drizzle-orm'
+import { and, desc, eq, isNotNull } from 'drizzle-orm'
 import { getGlobalStorageManager } from '~~/server/services/storage/events'
 
 export default eventHandler(async (event) => {
@@ -26,6 +26,21 @@ export default eventHandler(async (event) => {
 
   try {
     const provider = manager.getProvider()
+    const previewKey =
+      provider.config?.provider === 'r2'
+        ? useDB()
+            .select({ key: tables.photos.thumbnailKey })
+            .from(tables.photos)
+            .where(
+              and(
+                eq(tables.photos.isVisible, true),
+                isNotNull(tables.photos.thumbnailKey),
+              ),
+            )
+            .orderBy(desc(tables.photos.dateTaken))
+            .limit(1)
+            .get()?.key
+        : null
     const object = sample?.key ? await provider.getFileMeta(sample.key) : null
     return {
       status:
@@ -34,6 +49,7 @@ export default eventHandler(async (event) => {
       latencyMs: Math.round(performance.now() - startedAt),
       checkedAt: new Date().toISOString(),
       sampleChecked: Boolean(sample?.key),
+      previewKey,
       message:
         sample?.key && !object
           ? 'The provider responded, but the latest stored object was not found.'

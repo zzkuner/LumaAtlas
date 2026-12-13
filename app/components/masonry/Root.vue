@@ -210,7 +210,12 @@ const columnWidth = computed(() => {
   return 320
 })
 
+const singlePreview = computed(
+  () => galleryColumns.value === 'auto' && displayPhotos.value.length === 1,
+)
+
 const maxColumns = computed(() => {
+  if (singlePreview.value) return 1
   if (galleryColumns.value !== 'auto') {
     return effectiveGalleryColumns(galleryColumns.value, availableColumns.value)
   }
@@ -220,10 +225,15 @@ const maxColumns = computed(() => {
     8,
     Math.max(2, Number.isFinite(value) ? value : 6),
   )
-  return Math.min(configured, availableColumns.value)
+  return Math.min(
+    Math.floor(configured),
+    availableColumns.value,
+    Math.max(2, displayPhotos.value.length),
+  )
 })
 
 const minColumns = computed(() => {
+  if (singlePreview.value) return 1
   if (galleryColumns.value !== 'auto') {
     return effectiveGalleryColumns(galleryColumns.value, availableColumns.value)
   }
@@ -259,41 +269,32 @@ const masonryKeyMapper = (
 ) => masonryItems.value[index]?.originalIndex ?? index
 
 const photoStats = computed(() => {
-  const totalPhotos = displayPhotos.value?.length || 0
-  const photosWithDates =
-    displayPhotos.value?.filter((p) => p.dateTaken).length || 0
-  const photosWithTitles =
-    displayPhotos.value?.filter((p) => p.title).length || 0
-  const photosWithExif = displayPhotos.value?.filter((p) => p.exif).length || 0
-
-  // Get date range of all photos
-  const allDates = displayPhotos.value
-    ?.map((p) => p?.dateTaken)
-    .filter((date): date is string => Boolean(date))
-    .map((date) => dayjs(date).format('ll'))
-    .sort((a, b) => (dayjs(a).isBefore(dayjs(b)) ? 1 : -1))
-
-  const dateRange =
-    allDates.length > 0
-      ? {
-          start: allDates[0],
-          end: allDates[allDates.length - 1],
-        }
-      : null
-
-  return {
-    total: totalPhotos,
-    withDates: photosWithDates,
-    withTitles: photosWithTitles,
-    withExif: photosWithExif,
-    dateRange,
+  const items = displayPhotos.value ?? []
+  let first = Infinity
+  let last = -Infinity
+  for (const photo of items) {
+    if (!photo.dateTaken) continue
+    const timestamp = dayjs(photo.dateTaken).valueOf()
+    if (!Number.isFinite(timestamp)) continue
+    first = Math.min(first, timestamp)
+    last = Math.max(last, timestamp)
   }
+  const dateRange =
+    first === Infinity
+      ? null
+      : {
+          start: dayjs(first).format('ll'),
+          end: dayjs(last).format('ll'),
+        }
+  return { total: items.length, dateRange }
 })
 
 const dateRangeText = computed(() => {
-  const range = photoStats.value?.dateRange
-  if (!range || !range.start || !range.end) return ''
-  return `${range.start} - ${range.end}`
+  const range = photoStats.value.dateRange
+  if (!range) return ''
+  return range.start === range.end
+    ? range.start
+    : range.start + ' – ' + range.end
 })
 
 const handleVisibilityChange = ({
@@ -780,6 +781,7 @@ watch(currentPhotoIndex, (newIndex) => {
 
         <MasonryWall
           v-else-if="galleryLayout === 'masonry'"
+          :class="{ 'mx-auto w-full max-w-lg': singlePreview }"
           :items="masonryItems"
           :column-width="columnWidth"
           :gap="masonryGap"
@@ -808,7 +810,9 @@ watch(currentPhotoIndex, (newIndex) => {
           class="grid"
           :class="
             galleryLayout === 'grid'
-              ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6'
+              ? singlePreview
+                ? 'mx-auto w-full max-w-lg grid-cols-1'
+                : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6'
               : 'grid-cols-1'
           "
           :style="{

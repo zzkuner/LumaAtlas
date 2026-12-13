@@ -30,6 +30,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   load: [map: MapboxMap]
   zoom: []
+  pick: [point: { lng: number; lat: number }]
 }>()
 
 const container = ref<HTMLElement | null>(null)
@@ -62,7 +63,13 @@ onMounted(() => {
   map.value = instance
   instance.once('load', () => emit('load', instance))
   instance.on('zoom', handleZoom)
+  instance.on('click', (event) => emit('pick', event.lngLat.wrap()))
 })
+
+watch(
+  () => props.zoom,
+  (zoom) => map.value?.setZoom(zoom),
+)
 
 watch(
   () => props.mapStyle,

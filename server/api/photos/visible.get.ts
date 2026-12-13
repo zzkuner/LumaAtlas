@@ -1,7 +1,9 @@
 import { count, desc, eq } from 'drizzle-orm'
 import { z } from 'zod'
-import { publicPhotoColumns } from '~~/server/utils/publicPhotoColumns'
-import { sanitizePhotoContent } from '~~/shared/utils/photo-content'
+import {
+  photoDeliveryColumns,
+  presentPhoto,
+} from '~~/server/utils/publicPhotoColumns'
 
 export default eventHandler(async (event) => {
   const db = useDB()
@@ -25,12 +27,12 @@ export default eventHandler(async (event) => {
   // Preserve the original array response unless pagination is requested.
   if (!query.page && !query.limit) {
     const photos = db
-      .select(publicPhotoColumns)
+      .select(photoDeliveryColumns)
       .from(tables.photos)
       .where(visibilityCondition)
       .orderBy(desc(tables.photos.dateTaken))
       .all()
-    return photos.map(sanitizePhotoContent)
+    return photos.map((row) => presentPhoto(event, row))
   }
 
   const page = query.page || 1
@@ -42,7 +44,7 @@ export default eventHandler(async (event) => {
       .where(visibilityCondition)
       .get()?.value || 0
   const items = db
-    .select(publicPhotoColumns)
+    .select(photoDeliveryColumns)
     .from(tables.photos)
     .where(visibilityCondition)
     .orderBy(desc(tables.photos.dateTaken))
@@ -51,7 +53,7 @@ export default eventHandler(async (event) => {
     .all()
 
   return {
-    items: items.map(sanitizePhotoContent),
+    items: items.map((row) => presentPhoto(event, row)),
     page,
     pageSize,
     total,

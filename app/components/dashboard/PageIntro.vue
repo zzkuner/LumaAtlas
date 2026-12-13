@@ -14,7 +14,7 @@ withDefaults(
 
 <template>
   <section
-    class="flex flex-col gap-4 border-b border-neutral-200 pb-5 sm:flex-row sm:items-start dark:border-neutral-800"
+    class="hidden sm:flex flex-col gap-4 border-b border-neutral-200 pb-5 sm:flex-row sm:items-start dark:border-neutral-800"
   >
     <span
       class="flex size-10 shrink-0 items-center justify-center rounded-md border border-neutral-200 bg-white text-neutral-700 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300"

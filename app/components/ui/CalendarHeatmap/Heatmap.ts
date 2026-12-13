@@ -131,7 +131,7 @@ export class Heatmap {
   }
 
   get weekCount(): number {
-    return Math.ceil(this.getDaysCount() / Heatmap.DAYS_IN_WEEK)
+    return this.calendar.length
   }
 
   get calendar(): Calendar {

@@ -13,6 +13,40 @@ export const s3StorageConfigSchema = z.object({
   maxKeys: z.number().optional(),
 })
 
+export const r2DomainSchema = z
+  .string()
+  .trim()
+  .refine((value) => {
+    if (!value) return true
+    try {
+      const url = new URL(value)
+      return (
+        value.startsWith('https://') &&
+        url.protocol === 'https:' &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash &&
+        !/[\s?#\\]/.test(value)
+      )
+    } catch {
+      return false
+    }
+  }, '请输入 HTTPS 图片域名，不含账号、参数或锚点')
+
+export const r2DeliverySchema = z
+  .object({
+    deliveryMode: z.enum(['direct', 'proxy']),
+    cdnUrl: r2DomainSchema,
+  })
+  .refine(
+    (config) => config.deliveryMode !== 'direct' || config.cdnUrl.length > 0,
+    {
+      path: ['cdnUrl'],
+      message: '直连模式需要填写图片域名',
+    },
+  )
+
 export const r2StorageConfigSchema = z.object({
   provider: z.literal('r2'),
   accountId: z
@@ -31,7 +65,8 @@ export const r2StorageConfigSchema = z.object({
     .trim()
     .regex(/^[a-zA-Z0-9][a-zA-Z0-9/_-]*$/)
     .default('photos'),
-  cdnUrl: z.union([z.url().startsWith('https://'), z.literal('')]).optional(),
+  cdnUrl: r2DomainSchema.optional(),
+  deliveryMode: z.enum(['direct', 'proxy']).optional(),
 })
 
 export const localStorageConfigSchema = z.object({

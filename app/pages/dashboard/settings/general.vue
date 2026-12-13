@@ -17,7 +17,8 @@ useHead({
 const colorMode = useColorMode()
 const { photos } = usePhotos()
 
-const { fields, state, submit, loading } = useSettingsForm('app')
+const { fields, state, submit, loading, error, fetchFields, reset } =
+  useSettingsForm('app')
 
 const appFields = computed(() =>
   fields.value.filter((f) => !f.key.startsWith('appearance.')),
@@ -73,19 +74,21 @@ const contentFields = computed(() => [
   ...contentAppearanceFields.value,
 ])
 
-const isAppDirty = computed(() =>
-  contentFields.value.some(
-    (field) => !sameValue(state[field.key], getDefaultFieldValue(field)),
-  ),
+const tabs = [
+  { label: '站点', value: 'site' },
+  { label: '首页', value: 'home' },
+  { label: '关于', value: 'about' },
+  { label: '页脚', value: 'footer' },
+]
+const tab = ref('site')
+const changes = computed(() =>
+  getChangedSettingFields(state, [
+    ...contentFields.value,
+    ...appearanceFields.value,
+  ]),
 )
-
-const isAppearanceDirty = computed(() =>
-  appearanceFields.value.some(
-    (field) => !sameValue(state[field.key], getDefaultFieldValue(field)),
-  ),
-)
-
-useUnsavedChangesGuard(() => isAppDirty.value || isAppearanceDirty.value)
+const isDirty = computed(() => Object.keys(changes.value).length > 0)
+useUnsavedChangesGuard(isDirty)
 
 const isAppearanceDefault = computed(() =>
   appearanceFields.value.every((field) =>
@@ -97,19 +100,8 @@ const previewPhotos = computed(() =>
   photos.value.filter((photo) => photo.thumbnailUrl).slice(0, 8),
 )
 
-const resetAppSettings = () => {
-  contentFields.value.forEach((field) => {
-    state[field.key] = getDefaultFieldValue(field)
-  })
-}
-
-const resetAppearanceSettings = () => {
-  appearanceFields.value.forEach((field) => {
-    state[field.key] = getDefaultFieldValue(field)
-  })
-}
-
 const restoreAppearanceDefaults = () => {
+  if (!window.confirm('将首页布局和主题恢复为默认值？保存设置后生效。')) return
   appearanceFields.value.forEach((field) => {
     state[field.key] = field.defaultValue ?? null
   })
@@ -117,16 +109,6 @@ const restoreAppearanceDefaults = () => {
 
 const updateAppearanceSetting = (key: string, value: unknown) => {
   state[key] = value
-}
-
-const handleAppSettingsSubmit = async () => {
-  const appData = getChangedSettingFields(state, contentFields.value)
-  if (Object.keys(appData).length === 0) return
-  try {
-    await submit(appData)
-  } catch {
-    /* empty */
-  }
 }
 
 const socialLinks = computed(() =>
@@ -154,16 +136,16 @@ const updateSocialLink = (
   }
 }
 
-const handleAppearanceSettingsSubmit = async () => {
-  const appearanceData = getChangedSettingFields(state, appearanceFields.value)
-  if (Object.keys(appearanceData).length === 0) return
+const saveSettings = async () => {
+  if (!isDirty.value || loading.value) return
+  const data = changes.value
   try {
-    await submit(appearanceData)
-    if (state['appearance.theme']) {
+    await submit(data)
+    if (data['appearance.theme'] && state['appearance.theme']) {
       colorMode.preference = state['appearance.theme']
     }
   } catch {
-    /* empty */
+    // useSettingsForm reports the failure and keeps the draft.
   }
 }
 </script>
@@ -171,52 +153,77 @@ const handleAppearanceSettingsSubmit = async () => {
 <template>
   <UDashboardPanel class="min-w-0 overflow-hidden">
     <template #header>
-      <UDashboardNavbar :title="$t('title.generalSettings')" />
+      <UDashboardNavbar :title="$t('title.generalSettings')">
+        <template #right>
+          <span
+            v-if="isDirty"
+            class="flex items-center gap-1.5 text-xs text-muted"
+            role="status"
+          >
+            <span class="size-1.5 rounded-full bg-amber-500" />未保存
+          </span>
+        </template>
+      </UDashboardNavbar>
+      <div class="shrink-0 border-b border-default bg-default px-3 sm:px-6">
+        <UTabs
+          v-model="tab"
+          :content="false"
+          :items="tabs"
+          variant="link"
+          class="mx-auto w-full max-w-5xl"
+          :ui="{
+            list: 'w-full sm:w-fit',
+            trigger: 'min-h-11 flex-1 px-2 sm:px-5',
+          }"
+        />
+      </div>
     </template>
 
     <template #body>
-      <div class="mx-auto w-full max-w-5xl space-y-6">
-        <DashboardPageIntro
-          :title="$t('title.generalSettings')"
-          description="管理站点基础信息与展示外观。保存后会同步更新前台展示。"
-          icon="lucide:sliders-horizontal"
-        />
-
-        <section
-          class="rounded-md border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950"
+      <div class="mx-auto w-full max-w-5xl min-w-0">
+        <div
+          v-if="!fields.length && loading"
+          class="space-y-5"
         >
-          <header
-            class="border-b border-neutral-200 px-5 py-4 dark:border-neutral-800"
+          <USkeleton
+            v-for="i of 4"
+            :key="i"
+            class="h-16 w-full"
+          />
+        </div>
+        <div
+          v-else-if="!fields.length && error"
+          class="flex flex-wrap items-center gap-3"
+        >
+          设置加载失败
+          <UButton
+            variant="soft"
+            icon="lucide:refresh-cw"
+            @click="
+              async () => {
+                await fetchFields()
+              }
+            "
+            >重试</UButton
           >
-            <h3
-              class="text-base font-semibold text-neutral-900 dark:text-neutral-100"
+        </div>
+        <UForm
+          v-else
+          id="site-settings"
+          :state="state"
+          :disabled="loading"
+          @submit="saveSettings"
+        >
+          <fieldset
+            :key="tab"
+            :disabled="loading"
+            :inert="loading"
+            class="min-w-0 rounded-lg border border-default bg-default px-4 sm:px-6"
+          >
+            <section
+              v-if="tab === 'site'"
+              class="space-y-5 py-5"
             >
-              站点与公开内容
-            </h3>
-            <p class="mt-1 text-sm text-neutral-500">
-              首页、关于页面和全站页脚分别管理，保存后同步更新前台。
-            </p>
-          </header>
-
-          <div
-            v-if="loading && appFields.length === 0"
-            class="space-y-4 px-5 py-5"
-          >
-            <USkeleton class="h-4 w-32" />
-            <USkeleton class="h-10 w-full" />
-            <USkeleton class="h-4 w-44" />
-            <USkeleton class="h-10 w-full" />
-            <USkeleton class="h-4 w-36" />
-            <USkeleton class="h-10 w-full" />
-          </div>
-
-          <UForm
-            v-else
-            id="appSettingsForm"
-            class="divide-y divide-neutral-200 px-5 dark:divide-neutral-800"
-            @submit="handleAppSettingsSubmit"
-          >
-            <section class="space-y-5 py-5">
               <div>
                 <h4 class="text-sm font-semibold">站点标识</h4>
                 <p class="mt-1 text-sm text-neutral-500">
@@ -232,11 +239,14 @@ const handleAppearanceSettingsSubmit = async () => {
               />
             </section>
 
-            <section class="space-y-5 py-5">
+            <section
+              v-else-if="tab === 'about'"
+              class="space-y-5 py-5"
+            >
               <div>
                 <h4 class="text-sm font-semibold">关于页面</h4>
                 <p class="mt-1 text-sm text-neutral-500">
-                  作者介绍和外部链接只在关于页面集中呈现；首页是否引用作者简介由下方“首页信息”控制。
+                  这里设置作者信息和外部链接。首页是否展示简介可在“首页”中调整。
                 </p>
               </div>
               <div class="grid gap-4 sm:grid-cols-2">
@@ -294,7 +304,10 @@ const handleAppearanceSettingsSubmit = async () => {
               </div>
             </section>
 
-            <section class="space-y-5 py-5">
+            <section
+              v-else-if="tab === 'footer'"
+              class="space-y-5 py-5"
+            >
               <div>
                 <h4 class="text-sm font-semibold">全站页脚</h4>
                 <p class="mt-1 text-sm text-neutral-500">
@@ -353,6 +366,7 @@ const handleAppearanceSettingsSubmit = async () => {
 
               <UFormField label="备案号">
                 <UInput
+                  class="w-full"
                   placeholder="粤ICP备XXXXXXXX号"
                   :disabled="state['appearance.footer.showIcp'] !== true"
                   :model-value="
@@ -364,163 +378,102 @@ const handleAppearanceSettingsSubmit = async () => {
                 />
               </UFormField>
             </section>
-          </UForm>
-
-          <footer
-            class="border-t border-neutral-200 px-5 py-4 dark:border-neutral-800"
-          >
-            <div
-              v-if="isAppDirty"
-              class="mb-3 rounded-md border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-800 dark:border-warning-900/60 dark:bg-warning-950/30 dark:text-warning-200"
+            <section
+              v-else
+              class="py-5"
             >
-              {{ $t('common.unsavedChanges') }}
-            </div>
+              <div class="space-y-5">
+                <div>
+                  <h4
+                    class="text-sm font-semibold text-neutral-900 dark:text-neutral-100"
+                  >
+                    基础主题
+                  </h4>
+                  <p
+                    class="mt-1 text-sm text-neutral-600 dark:text-neutral-400"
+                  >
+                    设置站点默认明暗主题，访客仍可在前台临时切换。
+                  </p>
+                </div>
+                <SettingField
+                  v-for="field in themeFields"
+                  :key="field.key"
+                  :field="field"
+                  :model-value="state[field.key]"
+                  @update:model-value="(val) => (state[field.key] = val)"
+                />
+              </div>
 
-            <div class="flex items-center justify-end gap-2">
-              <UButton
-                color="neutral"
-                variant="outline"
-                :disabled="!isAppDirty"
-                @click="resetAppSettings"
+              <div
+                class="mt-7 border-t border-neutral-200 pt-6 dark:border-neutral-800"
               >
-                重置
-              </UButton>
-              <UButton
-                :loading="loading"
-                type="submit"
-                form="appSettingsForm"
-                :disabled="!isAppDirty"
-                icon="tabler:device-floppy"
-              >
-                保存设置
-              </UButton>
-            </div>
-          </footer>
-        </section>
+                <div>
+                  <h4
+                    class="text-sm font-semibold text-neutral-900 dark:text-neutral-100"
+                  >
+                    首页展示
+                  </h4>
+                  <p
+                    class="mt-1 text-sm text-neutral-600 dark:text-neutral-400"
+                  >
+                    按内容来源、导航、布局、信息和视觉顺序调整公开首页。
+                  </p>
+                </div>
 
-        <section
-          class="rounded-md border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950"
+                <SettingThemeEditor
+                  class="mt-6"
+                  :settings="state"
+                  :title="String(state.title || 'LumaAtlas')"
+                  :author="String(state.author || '')"
+                  :slogan="String(state.slogan || '')"
+                  :description="String(state.description || '')"
+                  :avatar-url="String(state.avatarUrl || '')"
+                  :photos="previewPhotos"
+                  @change="updateAppearanceSetting"
+                />
+              </div>
+            </section>
+          </fieldset>
+        </UForm>
+      </div>
+    </template>
+
+    <template #footer>
+      <div
+        v-if="fields.length"
+        class="shrink-0 border-t border-default bg-default px-3 py-2 sm:px-6 sm:py-3"
+      >
+        <div
+          class="mx-auto flex max-w-5xl items-center justify-end gap-1 sm:gap-3"
         >
-          <header
-            class="border-b border-neutral-200 px-5 py-4 dark:border-neutral-800"
+          <UButton
+            v-if="tab === 'home'"
+            color="neutral"
+            variant="ghost"
+            class="mr-auto min-h-10 px-2 text-xs sm:text-sm"
+            :disabled="loading || isAppearanceDefault"
+            @click="restoreAppearanceDefaults"
+            >恢复默认</UButton
           >
-            <h3
-              class="text-base font-semibold text-neutral-900 dark:text-neutral-100"
-            >
-              {{ $t('title.appearanceSettings') }}
-            </h3>
-          </header>
-
-          <div
-            v-if="loading && appearanceFields.length === 0"
-            class="space-y-4 px-5 py-5"
+          <UButton
+            color="neutral"
+            variant="ghost"
+            class="min-h-10 px-2 text-xs sm:text-sm"
+            :disabled="loading || !isDirty"
+            @click="reset"
+            >撤销改动</UButton
           >
-            <USkeleton class="h-4 w-40" />
-            <USkeleton class="h-10 w-full" />
-          </div>
-
-          <UForm
-            v-else
-            id="appearanceSettingsForm"
-            class="px-5 py-5"
-            @submit="handleAppearanceSettingsSubmit"
+          <UButton
+            type="submit"
+            form="site-settings"
+            icon="lucide:check"
+            class="min-h-10 px-3 text-xs sm:text-sm"
+            :disabled="!isDirty || loading"
+            :loading="loading"
+            >保存设置</UButton
           >
-            <div class="space-y-5">
-              <div>
-                <h4
-                  class="text-sm font-semibold text-neutral-900 dark:text-neutral-100"
-                >
-                  基础主题
-                </h4>
-                <p class="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-                  设置站点默认明暗主题，访客仍可在前台临时切换。
-                </p>
-              </div>
-              <SettingField
-                v-for="field in themeFields"
-                :key="field.key"
-                :field="field"
-                :model-value="state[field.key]"
-                @update:model-value="(val) => (state[field.key] = val)"
-              />
-            </div>
-
-            <div
-              class="mt-7 border-t border-neutral-200 pt-6 dark:border-neutral-800"
-            >
-              <div>
-                <h4
-                  class="text-sm font-semibold text-neutral-900 dark:text-neutral-100"
-                >
-                  首页展示
-                </h4>
-                <p class="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-                  按内容来源、导航、布局、信息和视觉顺序调整公开首页。
-                </p>
-              </div>
-
-              <SettingThemeEditor
-                class="mt-6"
-                :settings="state"
-                :title="String(state.title || 'LumaAtlas')"
-                :author="String(state.author || '')"
-                :slogan="String(state.slogan || '')"
-                :description="String(state.description || '')"
-                :avatar-url="String(state.avatarUrl || '')"
-                :photos="previewPhotos"
-                @change="updateAppearanceSetting"
-              />
-            </div>
-          </UForm>
-
-          <footer
-            class="border-t border-neutral-200 px-5 py-4 dark:border-neutral-800"
-          >
-            <div
-              v-if="isAppearanceDirty"
-              class="mb-3 rounded-md border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-800 dark:border-warning-900/60 dark:bg-warning-950/30 dark:text-warning-200"
-            >
-              {{ $t('common.unsavedChanges') }}
-            </div>
-
-            <div
-              class="grid grid-cols-3 gap-2 sm:flex sm:items-center sm:justify-end"
-            >
-              <UButton
-                color="neutral"
-                variant="outline"
-                class="min-w-0 justify-center whitespace-nowrap px-2 text-xs sm:px-3 sm:text-sm"
-                :disabled="!isAppearanceDirty"
-                @click="resetAppearanceSettings"
-              >
-                撤销改动
-              </UButton>
-              <UButton
-                color="neutral"
-                variant="soft"
-                class="min-w-0 justify-center whitespace-nowrap px-2 text-xs sm:px-3 sm:text-sm"
-                :disabled="isAppearanceDefault"
-                icon="lucide:rotate-ccw"
-                @click="restoreAppearanceDefaults"
-              >
-                恢复默认
-              </UButton>
-              <UButton
-                :loading="loading"
-                class="min-w-0 justify-center whitespace-nowrap px-2 text-xs sm:px-3 sm:text-sm"
-                type="submit"
-                form="appearanceSettingsForm"
-                :disabled="!isAppearanceDirty"
-                icon="tabler:device-floppy"
-              >
-                保存设置
-              </UButton>
-            </div>
-          </footer>
-        </section>
+        </div>
       </div>
     </template>
   </UDashboardPanel>
 </template>
-
-<style scoped></style>

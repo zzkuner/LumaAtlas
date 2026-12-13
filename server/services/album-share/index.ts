@@ -3,7 +3,8 @@ import { randomBytes } from 'node:crypto'
 import type { H3Event } from 'h3'
 import type { AlbumShare } from '~~/server/utils/db'
 import {
-  publicPhotoColumns,
+  photoDeliveryColumns,
+  presentPhoto,
   type PublicPhoto,
 } from '~~/server/utils/publicPhotoColumns'
 
@@ -98,7 +99,7 @@ export function getSharedAlbumPayload(event: H3Event, share: AlbumShare) {
   }
 
   const photos = db
-    .select(publicPhotoColumns)
+    .select(photoDeliveryColumns)
     .from(tables.photos)
     .innerJoin(
       tables.albumPhotos,
@@ -112,7 +113,7 @@ export function getSharedAlbumPayload(event: H3Event, share: AlbumShare) {
     )
     .orderBy(asc(tables.albumPhotos.position))
     .all()
-    .map((photo) => sanitizePhoto(photo, share))
+    .map((photo) => sanitizePhoto(presentPhoto(event, photo), share))
 
   db.update(tables.albumShares)
     .set({

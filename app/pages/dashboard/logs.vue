@@ -15,7 +15,8 @@ interface LogEntry {
   raw: string
 }
 
-const logs = ref<LogEntry[]>([])
+const logs = shallowRef<LogEntry[]>([])
+const detail = ref<LogEntry | null>(null)
 const searchQuery = ref('')
 const clearSearch = () => {
   searchQuery.value = ''
@@ -35,13 +36,10 @@ const scrollTop = ref(0)
 const containerHeight = ref(0)
 
 // 批处理队列
-const batchQueue = ref<LogEntry[]>([])
-const isBatchProcessing = ref(false)
+const batchQueue: LogEntry[] = []
+let batchTimer: ReturnType<typeof setTimeout> | undefined
+let readyTimer: ReturnType<typeof setTimeout> | undefined
 const MAX_LOG_LINES = 6000
-const TRIM_TO_LOG_LINES = 4000
-const BATCH_SIZE = 100 // 每批处理的日志条数
-const BATCH_DELAY = 8 // 每批处理间隔（毫秒）
-const INITIAL_LOG_LINES = 'all'
 const ROW_HEIGHT = 28
 const VIRTUAL_OVERSCAN = 20
 const VIRTUAL_BOTTOM_PADDING = 8
@@ -65,54 +63,17 @@ const getLevelType = (level: number): string => {
 // EventSource 连接
 let eventSource: EventSource | null = null
 
-// 批处理添加日志
-const addLogEntry = (logEntry: LogEntry) => {
-  batchQueue.value.push(logEntry)
-  if (!isBatchProcessing.value) {
-    processBatch()
-  }
+// The stream sends individual events, even for the initial history.
+function addLogEntry(entry: LogEntry) {
+  batchQueue.push(entry)
+  if (batchTimer) return
+  batchTimer = setTimeout(() => {
+    batchTimer = undefined
+    logs.value = logs.value.concat(batchQueue.splice(0)).slice(-MAX_LOG_LINES)
+    if (autoScroll.value) void scrollToBottom()
+  }, 80)
 }
 
-// 处理批队列
-const processBatch = async () => {
-  if (isBatchProcessing.value || batchQueue.value.length === 0) return
-
-  isBatchProcessing.value = true
-
-  while (batchQueue.value.length > 0) {
-    const batch = batchQueue.value.splice(0, BATCH_SIZE)
-    logs.value.push(...batch)
-
-    // 限制日志条数，避免内存泄漏
-    if (logs.value.length > MAX_LOG_LINES) {
-      logs.value = logs.value.slice(-TRIM_TO_LOG_LINES)
-    }
-
-    // 更新加载进度（只在初始加载时显示）
-    if (isInitialLoading.value) {
-      loadingProgress.value = Math.min(
-        95,
-        loadingProgress.value + batch.length * 0.05,
-      )
-    }
-
-    // 自动滚动到底部
-    if (autoScroll.value) {
-      await scrollToBottom()
-    }
-
-    // 如果还有更多批次，延迟处理以避免阻塞UI
-    if (batchQueue.value.length > 0) {
-      await new Promise((resolve) => setTimeout(resolve, BATCH_DELAY))
-    }
-  }
-
-  isBatchProcessing.value = false
-
-  // 注意：初始加载完成现在由消息超时检测控制，不在这里处理
-}
-
-// 解析日志行
 const parseLogLine = (line: string): LogEntry | null => {
   try {
     const logData = JSON.parse(line)
@@ -266,18 +227,6 @@ const getLogLineStyle = (log: LogEntry) => {
   return `${baseStyle} ${levelStyles[logType as keyof typeof levelStyles] || levelStyles.info} border-none`
 }
 
-// 获取连接状态样式
-const getConnectionStatusClass = () => {
-  if (connectionStatus.value.includes('实时')) {
-    return 'text-success'
-  } else if (connectionStatus.value.includes('连接')) {
-    return 'text-info'
-  } else if (connectionStatus.value.includes('错误')) {
-    return 'text-error'
-  }
-  return 'text-warning'
-}
-
 const getConnectionStatusColor = ():
   | 'error'
   | 'info'
@@ -298,19 +247,11 @@ const getConnectionStatusColor = ():
   return 'warning'
 }
 
-// 高亮搜索结果
-const highlightSearch = (content: string) => {
-  if (!normalizedSearchQuery.value) return content
-
-  const query = normalizedSearchQuery.value.replace(
-    /[.*+?^${}()|[\]\\]/g,
-    '\\$&',
-  ) // 转义特殊字符
-  const regex = new RegExp(`(${query})`, 'gi')
-  return content.replace(
-    regex,
-    '<mark class="bg-yellow-300 dark:bg-yellow-700 text-black dark:text-white rounded">$1</mark>',
-  )
+const matchingParts = (message: string) => {
+  const query = normalizedSearchQuery.value
+  if (!query) return [message]
+  const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return message.split(new RegExp('(' + literal + ')', 'gi'))
 }
 
 // 切换自动滚动
@@ -361,58 +302,34 @@ const connectLogStream = () => {
 
   // 重置状态
   logs.value = []
-  batchQueue.value = []
+  batchQueue.length = 0
   isInitialLoading.value = true
   loadingProgress.value = 5
 
   connectionStatus.value = '正在连接...'
-  eventSource = new EventSource(`/api/system/logs?initial=${INITIAL_LOG_LINES}`)
-
-  let initialLoadCompleteTimer: NodeJS.Timeout | null = null
-  const MESSAGE_TIMEOUT = 2000 // 消息间隔超时时间（毫秒）
+  const limit = window.matchMedia('(max-width: 1023px)').matches ? 500 : 4000
+  eventSource = new EventSource(`/api/system/logs?initial=${limit}`)
 
   eventSource.onopen = () => {
     isConnected.value = true
     connectionStatus.value = '加载历史日志...'
+    clearTimeout(readyTimer)
+    readyTimer = setTimeout(() => {
+      connectionStatus.value = '实时'
+      isInitialLoading.value = false
+      loadingProgress.value = 100
+    }, 1000)
   }
 
   eventSource.onmessage = (event) => {
-    const logLine = event.data
-    if (logLine && logLine.trim()) {
-      const logEntry = parseLogLine(logLine)
-      if (logEntry) {
-        // 清除之前的定时器
-        if (initialLoadCompleteTimer) {
-          clearTimeout(initialLoadCompleteTimer)
-          initialLoadCompleteTimer = null
-        }
-
-        if (isInitialLoading.value) {
-          addLogEntry(logEntry)
-          loadingProgress.value = Math.min(90, loadingProgress.value + 0.2)
-
-          // 设置新的定时器，如果在指定时间内没有新消息，认为初始加载完成
-          initialLoadCompleteTimer = setTimeout(() => {
-            if (isInitialLoading.value) {
-              connectionStatus.value = '实时'
-              // 让加载指示器显示完成状态后再隐藏
-              setTimeout(() => {
-                isInitialLoading.value = false
-                loadingProgress.value = 100
-                autoScroll.value = true
-                scrollToBottom()
-              }, 500)
-            }
-          }, MESSAGE_TIMEOUT)
-        } else {
-          // 实时日志直接添加
-          addLogEntry(logEntry)
-        }
-      }
-    }
+    if (!event.data?.trim()) return
+    const entry = parseLogLine(event.data)
+    if (entry) addLogEntry(entry)
   }
 
   eventSource.onerror = (error) => {
+    clearTimeout(readyTimer)
+    isInitialLoading.value = false
     isConnected.value = false
     connectionStatus.value = '连接错误'
     console.error('EventSource error:', error)
@@ -447,6 +364,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  clearTimeout(readyTimer)
+  clearTimeout(batchTimer)
   if (eventSource) {
     eventSource.close()
   }
@@ -465,21 +384,17 @@ onUnmounted(() => {
 
     <template #body>
       <div
-        class="flex flex-col flex-1 overflow-hidden bg-neutral-100 dark:bg-neutral-950 rounded-md relative"
+        class="flex min-h-64 flex-col flex-1 overflow-hidden border border-default bg-default rounded-lg relative"
       >
-        <div
-          class="px-4 py-3 border-b border-neutral-300/80 dark:border-neutral-900 bg-linear-to-r from-neutral-50 to-neutral-100/60 dark:from-neutral-900 dark:to-neutral-950/80"
-        >
+        <div class="p-3 sm:p-4 border-b border-default">
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
               <div class="flex items-center gap-2">
                 <UIcon
                   name="tabler:file-text"
-                  class="w-4 h-4 text-blue-500"
+                  class="w-4 h-4 text-primary"
                 />
-                <h2
-                  class="text-sm sm:text-base font-semibold text-blue-600 tracking-wide"
-                >
+                <h2 class="text-sm sm:text-base font-semibold text-highlighted">
                   app.log
                 </h2>
                 <UBadge
@@ -504,15 +419,6 @@ onUnmounted(() => {
                 >
               </div>
             </div>
-            <span
-              v-if="connectionStatus"
-              :class="[
-                'text-xs font-medium hidden sm:inline',
-                getConnectionStatusClass(),
-              ]"
-            >
-              {{ connectionStatus }}
-            </span>
           </div>
 
           <div class="mt-3 flex flex-wrap items-center gap-2">
@@ -551,7 +457,8 @@ onUnmounted(() => {
               multiple
               size="sm"
               placeholder="过滤级别"
-              class="w-28"
+              class="min-w-0 flex-1 sm:flex-none sm:w-28"
+              aria-label="日志级别"
               :clearable="false"
             />
             <USelect
@@ -559,8 +466,9 @@ onUnmounted(() => {
               :items="availableTags"
               multiple
               size="sm"
-              placeholder="筛选 Tag"
-              class="w-40 sm:w-52"
+              placeholder="筛选标签"
+              class="min-w-0 flex-1 sm:flex-none sm:w-52"
+              aria-label="日志标签"
               :clearable="false"
             />
             <!-- Auto scroll -->
@@ -570,19 +478,11 @@ onUnmounted(() => {
               size="sm"
               :variant="autoScroll ? 'outline' : 'soft'"
               class="ms-auto sm:ms-0"
+              aria-label="自动滚动"
+              title="自动滚动"
+              :aria-pressed="autoScroll"
               @click="toggleAutoScroll"
             />
-            <!-- Download raw log -->
-            <!-- TODO: Download raw log file -->
-            <!-- <UButton 
-            as="a"
-            target="_blank"
-            rel="noopener"
-            icon="tabler:download"
-            color="neutral"
-            size="sm"
-            variant="soft"
-          /> -->
           </div>
         </div>
         <!-- 加载进度指示器 -->
@@ -634,10 +534,12 @@ onUnmounted(() => {
                 ]"
                 :style="{ height: `${ROW_HEIGHT}px` }"
               >
-                <div class="flex items-center space-x-3 text-sm h-full">
+                <div
+                  class="flex items-center gap-1 sm:gap-3 text-xs sm:text-sm h-full"
+                >
                   <!-- 时间戳 -->
                   <span
-                    class="text-neutral-400 dark:text-neutral-500 text-xs whitespace-nowrap min-w-0 shrink-0"
+                    class="hidden sm:block text-dimmed text-xs whitespace-nowrap min-w-0 shrink-0"
                   >
                     {{ $dayjs(log.date).format('HH:mm:ss.SSS') }}
                   </span>
@@ -655,25 +557,24 @@ onUnmounted(() => {
                     }}
                   </UBadge>
 
-                  <!-- 日志内容 -->
-                  <div class="flex-1 min-w-0">
-                    <span
-                      v-if="normalizedSearchQuery"
-                      class="block whitespace-nowrap overflow-hidden text-ellipsis"
-                      v-html="highlightSearch(log.message)"
-                    ></span>
-                    <span
-                      v-else
-                      class="block whitespace-nowrap overflow-hidden text-ellipsis"
+                  <button
+                    type="button"
+                    class="min-w-0 flex-1 truncate text-left hover:underline"
+                    @click="detail = log"
+                  >
+                    <template
+                      v-for="(part, i) in matchingParts(log.message)"
+                      :key="i"
                     >
-                      {{ log.message }}
-                    </span>
-                  </div>
+                      <mark v-if="i % 2">{{ part }}</mark>
+                      <template v-else>{{ part }}</template>
+                    </template>
+                  </button>
 
                   <!-- 标签 -->
                   <span
                     v-if="log.tag"
-                    class="text-xs whitespace-nowrap shrink-0 truncate text-neutral-400/80"
+                    class="hidden sm:block max-w-40 text-xs shrink-0 truncate text-muted"
                   >
                     {{ log.tag }}
                   </span>
@@ -692,6 +593,17 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
+      <UModal
+        :open="!!detail"
+        title="日志详情"
+        @update:open="!$event && (detail = null)"
+      >
+        <template #body>
+          <pre class="whitespace-pre-wrap break-all text-sm">{{
+            detail?.raw
+          }}</pre>
+        </template>
+      </UModal>
     </template>
   </UDashboardPanel>
 </template>

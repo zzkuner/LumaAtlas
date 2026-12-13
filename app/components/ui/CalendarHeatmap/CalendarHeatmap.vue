@@ -241,8 +241,8 @@ watch(
 )
 
 watch(
-  () => props.vertical,
-  (v) => {
+  [() => props.vertical, () => heatmap.value.weekCount],
+  ([v]) => {
     if (v) {
       width.value =
         LEFT_SECTION_WIDTH + SQUARE_SIZE * DAYS_IN_WEEK + RIGHT_SECTION_WIDTH

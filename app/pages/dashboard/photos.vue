@@ -47,8 +47,17 @@ const systemUploadEraseLocationDefault = computed(() => {
 
 const dayjs = useDayjs()
 
-const { status, refresh } = usePhotos()
-const { filteredPhotos, selectedCounts, hasActiveFilters } = usePhotoFilters()
+const { photos, status, refresh, getPhotoById } = usePhotos()
+const compact = useMediaQuery('(max-width: 1023px)', { ssrWidth: 375 })
+const route = useRoute()
+const router = useRouter()
+const {
+  filteredPhotos,
+  selectedCounts,
+  activeFilters,
+  clearAllFilters,
+  hasActiveFilters,
+} = usePhotoFilters()
 
 interface AlbumOption extends Album {
   photoIds: string[]
@@ -170,6 +179,8 @@ interface EditFormState {
 const editingPhoto = ref<Photo | null>(null)
 const isEditModalOpen = ref(false)
 const closeEditModal = () => {
+  if (isSavingMetadata.value) return
+  if (isMetadataDirty.value && !window.confirm('放弃对这张照片的修改？')) return
   isEditModalOpen.value = false
 }
 const isSavingMetadata = ref(false)
@@ -638,35 +649,18 @@ watch(isEditModalOpen, (open) => {
   }
 })
 
-// 表格多选状态
-const rowSelection = ref({})
 const table: any = useTemplateRef('table')
 
 // 列可见性状态
 const columnVisibility = ref({
-  thumbnailUrl: true,
-  id: true,
-  actions: true,
-  title: true,
-  tags: true,
-  rating: true,
-  isVisible: true,
-  isFeatured: true,
-  isLivePhoto: true,
-  location: true,
-  dateTaken: true,
-  lastModified: true,
-  fileSize: true,
-  colorSpace: true,
-  reactions: true,
-})
-
-const selectedRowsCount = computed((): number => {
-  return table.value?.tableApi?.getFilteredSelectedRowModel().rows.length || 0
-})
-
-const totalRowsCount = computed((): number => {
-  return table.value?.tableApi?.getFilteredRowModel().rows.length || 0
+  id: false,
+  rating: false,
+  isLivePhoto: false,
+  lastModified: false,
+  colorSpace: false,
+  reactions: false,
+  location: false,
+  tags: false,
 })
 
 type BatchToggle = 'unchanged' | 'yes' | 'no'
@@ -719,10 +713,7 @@ const resetBatchOrganizeState = () => {
   batchOrganizeState.removeFromAlbumIds = []
 }
 
-const getSelectedPhotos = (): Photo[] =>
-  table.value?.tableApi
-    ?.getFilteredSelectedRowModel()
-    .rows.map((row: { original: Photo }) => row.original) ?? []
+const getSelectedPhotos = () => selected.value
 
 const openBatchOrganizer = () => {
   if (getSelectedPhotos().length === 0) {
@@ -803,6 +794,10 @@ const livePhotoStats = computed(() => {
 })
 
 const photoFilter = ref<'all' | 'livephoto' | 'static'>('all')
+const resetPhotoFilters = () => {
+  clearAllFilters()
+  photoFilter.value = 'all'
+}
 
 const filteredData = computed(() => {
   if (!filteredPhotos.value) return []
@@ -817,16 +812,32 @@ const filteredData = computed(() => {
   }
 })
 
-// 监听过滤后的照片变化，自动获取表态数据
+const {
+  selection: rowSelection,
+  keyFor,
+  selected,
+  allSelected,
+  setAll,
+} = usePhotoSelection(filteredData)
+const selectedRowsCount = computed(() => selected.value.length)
+
 watch(
-  () => filteredData.value,
-  async (photos) => {
-    if (photos && photos.length > 0) {
-      const photoIds = photos.map((p: Photo) => p.id)
-      await fetchReactions(photoIds)
-    }
+  [photos, compact, () => columnVisibility.value.reactions],
+  ([items, mobile, showReactions]) => {
+    if (!mobile && showReactions && items.length)
+      void fetchReactions(items.map((photo) => photo.id))
   },
   { immediate: true },
+)
+
+useUnsavedChangesGuard(
+  () =>
+    (isEditModalOpen.value && isMetadataDirty.value) ||
+    hasSelectedFiles.value ||
+    Array.from(uploadingFiles.value.values()).some((file) =>
+      ['waiting', 'preparing', 'uploading'].includes(file.status),
+    ),
+  '还有未保存的照片修改或未完成的上传，确定离开吗？',
 )
 
 // 状态检查间隔 Map，每个任务对应一个定时器
@@ -834,6 +845,7 @@ const statusIntervals = ref<Map<number, NodeJS.Timeout>>(new Map())
 
 // 启动任务状态检查
 const startTaskStatusCheck = (taskId: number, fileId: string) => {
+  if (!uploadingFiles.value.has(fileId)) return
   const intervalId = setInterval(async () => {
     try {
       const response = await $fetch(`/api/queue/stats/${taskId}`)
@@ -953,10 +965,7 @@ const clearCompletedTasks = () => {
   const toRemove: string[] = []
 
   for (const [fileId, uploadingFile] of uploadingFiles.value) {
-    if (
-      uploadingFile.status === 'completed' ||
-      uploadingFile.status === 'error'
-    ) {
+    if (uploadingFile.status === 'completed') {
       toRemove.push(fileId)
 
       // 清理可能存在的定时器
@@ -1060,7 +1069,7 @@ const columns: TableColumn<Photo>[] = [
         alt: row.original.title || 'Photo Thumbnail',
         key: row.original.id,
         thumbhash: row.original.thumbnailHash || '',
-        class: 'size-16 min-w-[100px] object-cover rounded-md shadow',
+        class: 'h-14 w-20 object-cover rounded-md',
         onClick: () => openImagePreview(row.original),
         style: { cursor: url ? 'pointer' : 'default' },
       })
@@ -1071,11 +1080,27 @@ const columns: TableColumn<Photo>[] = [
     id: 'id',
     accessorKey: 'id',
     header: $t('dashboard.photos.table.columns.id'),
-    enableHiding: false,
   },
   {
     accessorKey: 'title',
     header: $t('dashboard.photos.table.columns.title'),
+    cell: ({ row }) => {
+      const name =
+        row.original.title ||
+        row.original.storageKey?.split('/').pop() ||
+        row.original.id
+      return h(
+        'button',
+        {
+          type: 'button',
+          class:
+            'block max-w-48 truncate text-left font-medium text-highlighted hover:text-primary hover:underline',
+          title: name,
+          onClick: () => openMetadataEditor(row.original),
+        },
+        name,
+      )
+    },
   },
   {
     accessorKey: 'tags',
@@ -1194,9 +1219,9 @@ const columns: TableColumn<Photo>[] = [
     accessorKey: 'location',
     header: $t('dashboard.photos.table.columns.location'),
     cell: ({ row }) => {
-      const { exif, city, country } = row.original
+      const { latitude, longitude, city, country, locationName } = row.original
 
-      if (!exif?.GPSLongitude && !exif?.GPSLatitude) {
+      if (latitude == null || longitude == null) {
         return h(
           'span',
           { class: 'text-neutral-400 text-xs' },
@@ -1204,7 +1229,10 @@ const columns: TableColumn<Photo>[] = [
         )
       }
 
-      const location = [city, country].filter(Boolean).join(', ')
+      const location =
+        locationName ||
+        [city, country].filter(Boolean).join(', ') ||
+        [latitude.toFixed(4), longitude.toFixed(4)].join(', ')
       return h(
         'span',
         {
@@ -1221,9 +1249,9 @@ const columns: TableColumn<Photo>[] = [
       const date = info.getValue() as string
       return h(
         'span',
-        { class: 'font-mono text-xs' },
+        { class: 'tabular-nums text-xs text-muted' },
         date
-          ? dayjs(date).format('YYYY-MM-DD HH:mm:ss')
+          ? dayjs(date).format('YYYY-MM-DD HH:mm')
           : $t('dashboard.photos.table.cells.unknown'),
       )
     },
@@ -1235,9 +1263,9 @@ const columns: TableColumn<Photo>[] = [
       const date = info.getValue() as string
       return h(
         'span',
-        { class: 'font-mono text-xs' },
+        { class: 'tabular-nums text-xs text-muted' },
         date
-          ? dayjs(date).format('YYYY-MM-DD HH:mm:ss')
+          ? dayjs(date).format('YYYY-MM-DD HH:mm')
           : $t('dashboard.photos.table.cells.unknown'),
       )
     },
@@ -1326,6 +1354,9 @@ const columns: TableColumn<Photo>[] = [
     id: 'actions',
     accessorKey: 'actions',
     header: $t('dashboard.photos.table.columns.actions'),
+    meta: {
+      class: { th: 'bg-default! text-right', td: 'bg-default! text-right' },
+    },
     enableHiding: false,
   },
 ]
@@ -1475,7 +1506,6 @@ const handleUpload = async () => {
     title: $t('dashboard.photos.slideover.queued', {
       count: validFiles.length,
     }),
-    description: $t('dashboard.photos.slideover.queuedDescription'),
     color: 'success',
     icon: 'lucide:upload-cloud',
   })
@@ -1490,6 +1520,7 @@ const handleUpload = async () => {
   // 启动上传任务的函数
   const startUpload = async (file: File): Promise<void> => {
     const fileId = fileIdMapping.get(file)!
+    if (!uploadingFiles.value.has(fileId)) return
     try {
       await uploadImage(file, fileId, eraseLocationOnUpload, targetAlbumIds)
     } catch (error: any) {
@@ -1835,6 +1866,7 @@ const handleEraseLocationRequest = async (photo: Photo) => {
     return
   }
 
+  if (!window.confirm('确认抹除这张照片的位置信息？此操作无法撤销。')) return
   setEraseLocationLoading(photo.id, true)
 
   try {
@@ -1903,6 +1935,7 @@ const handleReprocessSingle = async (photo: Photo) => {
         }),
         color: 'success',
       })
+      rowSelection.value = {}
     } else {
       toast.update(reprocessToast.id, {
         title: $t('dashboard.photos.messages.error'),
@@ -2022,9 +2055,7 @@ const handleSingleDeleteRequest = (photo: Photo) => {
 
 // 批量删除功能
 const handleBatchDelete = () => {
-  const selectedRowModel = table.value?.tableApi?.getFilteredSelectedRowModel()
-  const selectedPhotos =
-    selectedRowModel?.rows.map((row: any) => row.original) || []
+  const selectedPhotos = getSelectedPhotos()
 
   if (selectedPhotos.length === 0) {
     toast.add({
@@ -2119,9 +2150,7 @@ const confirmDelete = async () => {
 
 // 批量重新处理照片功能
 const handleBatchReprocess = async () => {
-  const selectedRowModel = table.value?.tableApi?.getFilteredSelectedRowModel()
-  const selectedPhotos =
-    selectedRowModel?.rows.map((row: any) => row.original) || []
+  const selectedPhotos = getSelectedPhotos()
 
   if (selectedPhotos.length === 0) {
     toast.add({
@@ -2183,9 +2212,6 @@ const handleBatchReprocess = async () => {
         color: 'error',
       })
     }
-
-    // 清空选中状态
-    rowSelection.value = {}
   } catch (error: any) {
     console.error('批量处理失败:', error)
     toast.add({
@@ -2198,9 +2224,7 @@ const handleBatchReprocess = async () => {
 
 // 批量抹除位置信息
 const handleBatchEraseLocation = async () => {
-  const selectedRowModel = table.value?.tableApi?.getFilteredSelectedRowModel()
-  const selectedPhotos =
-    selectedRowModel?.rows.map((row: any) => row.original) || []
+  const selectedPhotos = getSelectedPhotos()
 
   if (selectedPhotos.length === 0) {
     toast.add({
@@ -2224,6 +2248,12 @@ const handleBatchEraseLocation = async () => {
     return
   }
 
+  if (
+    !window.confirm(
+      `确认抹除选中 ${targetPhotoIds.length} 张照片的位置信息？此操作无法撤销。`,
+    )
+  )
+    return
   for (const photoId of targetPhotoIds) {
     setEraseLocationLoading(photoId, true)
   }
@@ -2283,9 +2313,7 @@ const handleBatchEraseLocation = async () => {
 
 // 批量下载照片
 const handleBatchDownload = async () => {
-  const selectedRowModel = table.value?.tableApi?.getFilteredSelectedRowModel()
-  const selectedPhotos =
-    selectedRowModel?.rows.map((row: any) => row.original) || []
+  const selectedPhotos = getSelectedPhotos()
 
   if (selectedPhotos.length === 0) {
     toast.add({
@@ -2403,8 +2431,65 @@ watch(isImagePreviewOpen, (open) => {
   }
 })
 
-// 清理定时器
+const batchBusy = ref(false)
+const runBatch = async (action: () => Promise<void>) => {
+  if (batchBusy.value) return
+  batchBusy.value = true
+  try {
+    await action()
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+const batchActions = computed<DropdownMenuItem[][]>(() => [
+  [
+    {
+      label: $t('dashboard.photos.selection.batchDownload'),
+      icon: 'lucide:download',
+      onSelect: () => runBatch(handleBatchDownload),
+    },
+    {
+      label: $t('dashboard.photos.selection.batchReprocess'),
+      icon: 'lucide:refresh-cw',
+      onSelect: () => runBatch(handleBatchReprocess),
+    },
+  ],
+  [
+    {
+      label: $t('dashboard.photos.selection.batchEraseLocation'),
+      icon: 'lucide:map-pin-off',
+      color: 'error',
+      onSelect: () => runBatch(handleBatchEraseLocation),
+    },
+    {
+      label: $t('dashboard.photos.selection.batchDelete'),
+      icon: 'lucide:trash-2',
+      color: 'error',
+      onSelect: handleBatchDelete,
+    },
+  ],
+])
+
+onMounted(async () => {
+  const { upload, album, edit, ...query } = route.query
+  if (upload !== '1' && typeof edit !== 'string') return
+  if (upload === '1') {
+    openUploadSlideover()
+    if (albumOptions.value.some((option) => option.value === Number(album))) {
+      uploadAlbumIds.value = [Number(album)]
+    }
+  } else if (typeof edit === 'string') {
+    const photo = getPhotoById(edit)
+    if (photo) openMetadataEditor(photo)
+    else toast.add({ title: '照片已不存在或暂不可用', color: 'warning' })
+  }
+  await router.replace({ query })
+})
+
 onUnmounted(() => {
+  for (const item of uploadingFiles.value.values()) item.abortUpload?.()
+  uploadingFiles.value.clear()
   // 清理所有状态检查定时器
   statusIntervals.value.forEach((intervalId) => {
     clearInterval(intervalId)
@@ -2432,7 +2517,8 @@ onUnmounted(() => {
             <UButton
               variant="soft"
               color="neutral"
-              icon="tabler:list-check"
+              icon="lucide:list-checks"
+              class="hidden lg:inline-flex"
               @click="openQueue"
             >
               <span class="hidden sm:inline">{{
@@ -2440,12 +2526,11 @@ onUnmounted(() => {
               }}</span>
             </UButton>
             <UButton
-              icon="tabler:cloud-upload"
+              icon="lucide:upload"
+              aria-label="上传照片"
               @click="openUploadSlideover"
             >
-              <span class="hidden sm:inline">{{
-                $t('dashboard.photos.buttons.upload')
-              }}</span>
+              <span>上传</span>
             </UButton>
           </div>
         </template>
@@ -2453,7 +2538,7 @@ onUnmounted(() => {
     </template>
 
     <template #body>
-      <div class="flex flex-col gap-4 h-full flex-1 min-h-0">
+      <div class="flex flex-col gap-3 h-full flex-1 min-h-0">
         <!-- 上传队列容器 -->
         <UploadQueuePanel
           :uploading-files="uploadingFiles"
@@ -2575,7 +2660,9 @@ onUnmounted(() => {
                     : $t('dashboard.photos.slideover.footer.noSelection')
                 }}</span>
               </div>
-              <div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+              <div
+                class="grid w-full grid-cols-[auto_minmax(0,1fr)] gap-2 sm:flex sm:w-auto"
+              >
                 <UButton
                   variant="soft"
                   color="neutral"
@@ -2588,8 +2675,8 @@ onUnmounted(() => {
                 <UButton
                   color="primary"
                   size="lg"
-                  class="w-full sm:w-auto"
-                  icon="tabler:upload"
+                  class="w-full justify-center sm:w-auto"
+                  icon="lucide:upload"
                   :disabled="!hasSelectedFiles"
                   @click="handleUpload"
                 >
@@ -2608,135 +2695,109 @@ onUnmounted(() => {
 
         <!-- 统合容器：工具栏 + 照片列表 -->
         <div
-          class="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-neutral-200/80 bg-white shadow-sm dark:border-neutral-800/80 dark:bg-neutral-900"
+          class="relative flex min-h-64 flex-1 flex-col overflow-hidden rounded-lg border border-default bg-default"
         >
-          <!-- 工具栏 -->
           <div
-            class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 sm:px-4 sm:py-3 bg-neutral-50/50 dark:bg-neutral-900/50 backdrop-blur-sm border-b border-neutral-200/80 dark:border-neutral-800/80 z-20"
+            class="flex flex-wrap items-center gap-2 border-b border-default p-2.5 sm:p-3"
           >
-            <div class="flex items-center gap-3">
-              <div
-                class="flex size-8 items-center justify-center rounded-[10px] bg-neutral-200/50 dark:bg-neutral-800/50 border border-neutral-200/50 dark:border-neutral-700/50"
-              >
-                <UIcon
-                  name="tabler:photo"
-                  class="size-4.5 text-neutral-600 dark:text-neutral-400"
-                />
-              </div>
-              <span
-                class="font-semibold text-sm text-neutral-700 dark:text-neutral-300 hidden sm:inline"
-              >
-                {{ $t('dashboard.photos.toolbar.title') }}
-              </span>
-              <div class="flex items-center gap-1 sm:gap-2 sm:ml-1">
-                <UBadge
-                  v-if="livePhotoStats.staticPhotos > 0"
-                  variant="soft"
-                  color="neutral"
-                  size="sm"
-                >
-                  <span class="hidden sm:inline"
-                    >{{ livePhotoStats.staticPhotos }}
-                    {{ $t('dashboard.photos.stats.photos') }}</span
-                  >
-                  <span class="sm:hidden"
-                    >{{ livePhotoStats.staticPhotos }}P</span
-                  >
-                </UBadge>
-                <UBadge
-                  v-if="livePhotoStats.livePhotos > 0"
-                  variant="soft"
-                  color="warning"
-                  size="sm"
-                >
-                  <span class="hidden sm:inline"
-                    >{{ livePhotoStats.livePhotos }}
-                    {{ $t('dashboard.photos.stats.livePhotos') }}</span
-                  >
-                  <span class="sm:hidden"
-                    >{{ livePhotoStats.livePhotos }}LP</span
-                  >
-                </UBadge>
-              </div>
-            </div>
-
-            <div
-              class="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap"
+            <UInput
+              v-model="activeFilters.search"
+              placeholder="搜索照片"
+              aria-label="搜索照片"
+              icon="lucide:search"
+              class="min-w-0 flex-1 basis-[calc(100%-6rem)] sm:basis-40 lg:max-w-sm"
+              :ui="{ trailing: 'pe-1' }"
             >
-              <UPopover>
-                <UTooltip :text="$t('ui.action.filter.tooltip')">
-                  <UChip
-                    inset
-                    size="sm"
-                    color="info"
-                    :show="totalSelectedFilters > 0"
-                  >
-                    <UButton
-                      variant="soft"
-                      :color="hasActiveFilters ? 'info' : 'neutral'"
-                      class="bg-transparent rounded-full cursor-pointer relative"
-                      icon="tabler:filter"
-                      size="sm"
-                    />
-                  </UChip>
-                </UTooltip>
-
-                <template #content>
-                  <UCard variant="glassmorphism">
-                    <OverlayFilterPanel />
-                  </UCard>
-                </template>
-              </UPopover>
-              <!-- 过滤器 -->
-              <USelectMenu
+              <template
+                v-if="activeFilters.search"
+                #trailing
+              >
+                <UButton
+                  aria-label="清空搜索"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  icon="lucide:x"
+                  @click="
+                    () => {
+                      activeFilters.search = ''
+                    }
+                  "
+                />
+              </template>
+            </UInput>
+            <UPopover
+              :ui="{
+                content:
+                  'max-w-[calc(100vw-1.5rem)] max-h-[75dvh] overflow-y-auto',
+              }"
+            >
+              <UTooltip text="筛选照片">
+                <UChip
+                  inset
+                  size="sm"
+                  :show="totalSelectedFilters > 0"
+                >
+                  <UButton
+                    aria-label="筛选照片"
+                    variant="soft"
+                    :color="hasActiveFilters ? 'primary' : 'neutral'"
+                    icon="lucide:sliders-horizontal"
+                  />
+                </UChip>
+              </UTooltip>
+              <template #content>
+                <div class="p-2"><OverlayFilterPanel /></div>
+              </template>
+            </UPopover>
+            <UButton
+              aria-label="刷新照片"
+              title="刷新照片"
+              variant="ghost"
+              color="neutral"
+              icon="lucide:refresh-cw"
+              :loading="status === 'pending' || reactionsLoading"
+              @click="refresh()"
+            />
+            <div class="flex w-full min-w-0 items-center gap-2 sm:w-auto">
+              <UCheckbox
+                v-if="compact"
+                size="lg"
+                label="全选"
+                :model-value="
+                  allSelected
+                    ? true
+                    : selectedRowsCount
+                      ? 'indeterminate'
+                      : false
+                "
+                :disabled="!filteredData.length"
+                @update:model-value="setAll($event === true)"
+              />
+              <span class="mr-auto shrink-0 text-xs text-muted tabular-nums"
+                >{{ filteredData.length }} 张</span
+              >
+              <USelect
                 v-model="photoFilter"
-                class="w-full sm:w-48"
+                class="min-w-0 max-w-40"
+                aria-label="照片类型"
                 :items="[
+                  { label: '全部类型', value: 'all' },
                   {
-                    label: $t('dashboard.photos.photoFilter.all'),
-                    value: 'all',
-                    icon: 'tabler:photo-scan',
-                  },
-                  {
-                    label: $t('dashboard.photos.photoFilter.livephoto'),
+                    label: '实况 · ' + livePhotoStats.livePhotos,
                     value: 'livephoto',
-                    icon: 'tabler:live-photo',
                   },
                   {
-                    label: $t('dashboard.photos.photoFilter.static'),
+                    label: '静态 · ' + livePhotoStats.staticPhotos,
                     value: 'static',
-                    icon: 'tabler:photo',
                   },
                 ]"
-                value-key="value"
-                label-key="label"
                 size="sm"
-              >
-              </USelectMenu>
-
-              <!-- 刷新按钮 -->
-              <UButton
                 variant="soft"
-                color="info"
-                size="sm"
-                icon="tabler:refresh"
-                :loading="reactionsLoading"
-                @click="
-                  async () => {
-                    await refresh()
-                    if (filteredData.length > 0) {
-                      await fetchReactions(filteredData.map((p: Photo) => p.id))
-                    }
-                  }
-                "
-              >
-                <span class="hidden sm:inline">{{
-                  $t('dashboard.photos.toolbar.refresh')
-                }}</span>
-              </UButton>
-
+              />
               <!-- 列可见性按钮 -->
               <UDropdownMenu
+                v-if="!compact"
                 :items="
                   table?.tableApi
                     ?.getAllColumns()
@@ -2745,11 +2806,6 @@ onUnmounted(() => {
                       label: columnNameMap[column.id] || column.id,
                       type: 'checkbox' as const,
                       checked: column.getIsVisible(),
-                      disabled:
-                        !column.getCanHide() ||
-                        column.id === 'thumbnailUrl' ||
-                        column.id === 'id' ||
-                        column.id === 'actions',
                       onUpdateChecked(checked: boolean) {
                         table?.tableApi
                           ?.getColumn(column.id)
@@ -2767,7 +2823,7 @@ onUnmounted(() => {
                   color="neutral"
                   variant="outline"
                   size="sm"
-                  icon="tabler:columns-3"
+                  icon="lucide:columns-3"
                   :title="
                     $t('dashboard.photos.table.columnVisibility.description')
                   "
@@ -2782,8 +2838,61 @@ onUnmounted(() => {
 
           <!-- 照片列表 -->
           <div class="relative flex-1 min-h-0 flex flex-col">
+            <div
+              v-if="!filteredData.length"
+              class="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-auto py-4 text-sm text-muted"
+            >
+              <UIcon
+                :name="
+                  status === 'pending'
+                    ? 'lucide:loader-circle'
+                    : 'lucide:images'
+                "
+                class="size-6"
+                :class="status === 'pending' && 'animate-spin'"
+              />
+              <span v-if="status === 'pending'">正在读取照片</span>
+              <UButton
+                v-else-if="status === 'error'"
+                variant="soft"
+                @click="refresh()"
+                >加载失败，重新加载</UButton
+              >
+              <template v-else-if="hasActiveFilters || photoFilter !== 'all'">
+                没有符合条件的照片
+                <UButton
+                  variant="link"
+                  @click="resetPhotoFilters"
+                  >清空筛选</UButton
+                >
+              </template>
+              <UButton
+                v-else
+                variant="soft"
+                icon="lucide:image-plus"
+                @click="openUploadSlideover"
+                >上传第一张照片</UButton
+              >
+            </div>
+            <ul
+              v-else-if="compact"
+              class="min-h-0 flex-1 divide-y divide-default overflow-y-auto overscroll-contain"
+              aria-label="照片列表"
+            >
+              <DashboardPhotoRow
+                v-for="photo in filteredData"
+                :key="photo.id"
+                v-model="rowSelection[keyFor(photo)]"
+                :photo="photo"
+                :actions="getRowActions(photo)"
+                @edit="openMetadataEditor(photo)"
+                @preview="openImagePreview(photo)"
+              />
+            </ul>
             <UTable
+              v-else
               ref="table"
+              :get-row-id="keyFor"
               v-model:row-selection="rowSelection"
               v-model:column-visibility="columnVisibility"
               :column-pinning="{
@@ -2793,17 +2902,17 @@ onUnmounted(() => {
               :columns="columns"
               :loading="status === 'pending'"
               sticky
-              class="h-full flex-1"
+              class="min-h-0 flex-1"
               :ui="{
                 root: 'relative h-full overflow-auto scroll-smooth',
-                base: 'w-max min-w-[1120px] table-auto',
+                base: 'w-full table-auto',
                 thead:
                   'bg-neutral-50/80 dark:bg-neutral-900/80 backdrop-blur-md sticky top-0 z-10 whitespace-nowrap',
                 tbody:
                   'divide-y divide-neutral-200/80 dark:divide-neutral-800/80 bg-white dark:bg-neutral-900',
-                tr: 'transition-colors hover:bg-neutral-50/50 data-[selected=true]:bg-primary-50/50 dark:hover:bg-neutral-800/50 dark:data-[selected=true]:bg-primary-900/20',
-                th: 'px-4 py-3.5 text-left text-sm font-medium text-neutral-500 rtl:text-right dark:text-neutral-400',
-                td: 'px-4 py-3 text-sm text-neutral-700 dark:text-neutral-300',
+                tr: 'transition-colors hover:bg-muted data-[selected=true]:bg-primary/5',
+                th: 'px-3 py-3 text-left text-xs font-medium text-muted rtl:text-right',
+                td: 'px-3 py-2.5 text-sm text-default tabular-nums',
                 separator: 'bg-neutral-200/80 dark:bg-neutral-800/80',
               }"
             >
@@ -2817,112 +2926,53 @@ onUnmounted(() => {
                     :items="getRowActions(row.original)"
                   >
                     <UButton
-                      variant="outline"
+                      variant="ghost"
                       color="neutral"
                       size="sm"
-                      icon="tabler:dots-vertical"
+                      icon="lucide:ellipsis"
+                      aria-label="照片操作"
                     />
                   </UDropdownMenu>
                 </div>
               </template>
             </UTable>
 
-            <!-- 悬浮版批量操作菜单 -->
-            <transition
-              enter-active-class="transition-all duration-300 ease-out"
-              enter-from-class="translate-y-8 opacity-0 scale-95"
-              enter-to-class="translate-y-0 opacity-100 scale-100"
-              leave-active-class="transition-all duration-200 ease-in"
-              leave-from-class="translate-y-0 opacity-100 scale-100"
-              leave-to-class="translate-y-8 opacity-0 scale-95"
+            <div
+              v-if="selectedRowsCount"
+              class="flex shrink-0 items-center gap-1 border-t border-default bg-primary/5 p-2"
             >
-              <div
-                v-if="selectedRowsCount > 0"
-                class="fixed bottom-3 left-1/2 z-60 flex max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-2 overflow-x-auto rounded-md border border-neutral-200/80 bg-white/95 px-2 py-1.5 shadow-xl shadow-black/5 backdrop-blur-xl sm:bottom-8 sm:gap-6 dark:border-neutral-800/80 dark:bg-neutral-900/95 dark:shadow-black/20"
+              <UButton
+                color="neutral"
+                variant="ghost"
+                icon="lucide:x"
+                aria-label="取消选择"
+                @click="setAll(false)"
+              />
+              <span
+                class="mr-auto text-xs font-medium text-primary"
+                aria-live="polite"
+                >已选 {{ selectedRowsCount }} 张</span
               >
-                <div
-                  class="hidden min-w-max border-r border-neutral-200 pl-3 pr-3 sm:block dark:border-neutral-800"
-                >
-                  <p
-                    class="text-sm font-medium tracking-wide text-neutral-700 dark:text-neutral-200"
-                  >
-                    {{
-                      $t('dashboard.photos.selection.selected', {
-                        count: selectedRowsCount,
-                        total: totalRowsCount,
-                      })
-                    }}
-                  </p>
-                </div>
-
-                <div class="flex items-center gap-1 sm:gap-1.5 pr-2">
-                  <UButton
-                    color="neutral"
-                    variant="ghost"
-                    size="sm"
-                    class="rounded-full text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-white dark:hover:bg-neutral-800"
-                    icon="lucide:folder-cog"
-                    @click="openBatchOrganizer"
-                  >
-                    <span class="hidden sm:inline">{{
-                      $t('dashboard.photos.selection.batchOrganize')
-                    }}</span>
-                  </UButton>
-
-                  <UButton
-                    color="neutral"
-                    variant="ghost"
-                    size="sm"
-                    class="rounded-full text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-white dark:hover:bg-neutral-800"
-                    icon="tabler:refresh"
-                    @click="handleBatchReprocess"
-                  >
-                    <span class="hidden sm:inline">{{
-                      $t('dashboard.photos.selection.batchReprocess')
-                    }}</span>
-                  </UButton>
-
-                  <UButton
-                    color="neutral"
-                    variant="ghost"
-                    size="sm"
-                    class="rounded-full text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-white dark:hover:bg-neutral-800"
-                    icon="tabler:map-off"
-                    @click="handleBatchEraseLocation"
-                  >
-                    <span class="hidden sm:inline">{{
-                      $t('dashboard.photos.selection.batchEraseLocation')
-                    }}</span>
-                  </UButton>
-
-                  <UButton
-                    color="neutral"
-                    variant="ghost"
-                    size="sm"
-                    class="rounded-full text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-white dark:hover:bg-neutral-800"
-                    icon="tabler:download"
-                    @click="handleBatchDownload"
-                  >
-                    <span class="hidden sm:inline">{{
-                      $t('dashboard.photos.selection.batchDownload')
-                    }}</span>
-                  </UButton>
-
-                  <UButton
-                    color="error"
-                    variant="ghost"
-                    size="sm"
-                    class="rounded-full hover:bg-error-50 dark:hover:bg-error-500/20"
-                    icon="tabler:trash"
-                    @click="handleBatchDelete"
-                  >
-                    <span class="hidden sm:inline">{{
-                      $t('dashboard.photos.selection.batchDelete')
-                    }}</span>
-                  </UButton>
-                </div>
-              </div>
-            </transition>
+              <UButton
+                icon="lucide:folder-cog"
+                variant="soft"
+                :disabled="batchBusy"
+                @click="openBatchOrganizer"
+                >整理</UButton
+              >
+              <UDropdownMenu
+                :items="batchActions"
+                :content="{ side: 'top', align: 'end' }"
+              >
+                <UButton
+                  icon="lucide:ellipsis"
+                  color="neutral"
+                  variant="ghost"
+                  aria-label="更多批量操作"
+                  :loading="batchBusy"
+                />
+              </UDropdownMenu>
+            </div>
           </div>
         </div>
 
@@ -3104,7 +3154,9 @@ onUnmounted(() => {
           </template>
 
           <template #footer>
-            <div class="flex w-full items-center justify-between gap-3">
+            <div
+              class="flex w-full flex-wrap items-center justify-between gap-1"
+            >
               <UButton
                 color="neutral"
                 variant="ghost"
@@ -3134,7 +3186,8 @@ onUnmounted(() => {
         </UModal>
 
         <USlideover
-          v-model:open="isEditModalOpen"
+          :open="isEditModalOpen"
+          @update:open="!$event && closeEditModal()"
           :title="$t('dashboard.photos.editModal.title')"
           :description="$t('dashboard.photos.editModal.description')"
           :ui="{

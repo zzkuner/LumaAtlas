@@ -30,36 +30,47 @@ const showSlogan = computed(
 const showStats = computed(
   () => getSetting('app:appearance.home.showStats') !== false,
 )
-const introTitle = computed(() => siteAuthor.value || siteTitle.value)
+const introTitle = computed(() =>
+  siteAuthor.value.trim() === siteTitle.value.trim()
+    ? ''
+    : siteAuthor.value.trim(),
+)
 const introCopy = computed(() =>
   showSlogan.value ? siteSlogan.value || siteDescription.value : '',
+)
+const hasIntro = computed(
+  () =>
+    showAuthorIntro.value &&
+    !!(introTitle.value || introCopy.value || avatarUrl.value),
 )
 </script>
 
 <template>
   <section
-    v-if="showAuthorIntro || showStats"
-    class="w-full border-b border-neutral-200/80 dark:border-neutral-800/80"
+    v-if="hasIntro || showStats"
+    class="w-full"
   >
     <div
-      class="mx-auto px-4 py-6 sm:px-6 sm:py-7 lg:px-8"
+      class="mx-auto px-3 sm:px-5 lg:px-7"
+      :class="hasIntro ? 'pt-5 pb-4 sm:py-6' : 'pt-3 pb-2 sm:py-4'"
       :style="{ maxWidth }"
     >
       <div
-        class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
+        class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
       >
         <div
-          v-if="showAuthorIntro"
+          v-if="hasIntro"
           class="flex min-w-0 items-center gap-4"
         >
           <img
             v-if="avatarUrl"
             :src="avatarUrl"
-            :alt="introTitle"
-            class="size-12 shrink-0 rounded-full object-cover sm:size-14"
+            :alt="introTitle || siteTitle"
+            class="size-10 shrink-0 rounded-full object-cover sm:size-12"
           />
           <div class="min-w-0">
             <p
+              v-if="introTitle"
               class="font-brand truncate text-xl font-normal text-neutral-950 sm:text-2xl dark:text-white"
               :style="{ fontFamily: 'var(--la-heading-font)' }"
             >
@@ -67,7 +78,7 @@ const introCopy = computed(() =>
             </p>
             <p
               v-if="introCopy"
-              class="mt-1 line-clamp-2 max-w-2xl text-sm leading-6 text-neutral-500 dark:text-neutral-400"
+              class="line-clamp-2 max-w-2xl font-display text-base leading-6 text-neutral-600 dark:text-neutral-400"
             >
               {{ introCopy }}
             </p>
@@ -76,15 +87,27 @@ const introCopy = computed(() =>
 
         <p
           v-if="showStats"
-          class="shrink-0 border-t border-neutral-200 pt-3 font-sans text-sm text-neutral-500 sm:border-t-0 sm:pt-0 dark:border-neutral-800 dark:text-neutral-400"
+          class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 font-sans text-xs text-muted tabular-nums sm:text-sm"
         >
           <template v-if="stats?.total">
-            {{
-              $t('ui.stats.totalPhotosWithRange', {
-                range: dateRangeText,
-                count: stats.total,
-              })
-            }}
+            <span
+              v-if="dateRangeText"
+              class="inline-flex items-center gap-2"
+            >
+              <UIcon
+                name="lucide:calendar-days"
+                class="size-4 shrink-0"
+                aria-hidden="true"
+              />
+              {{ dateRangeText }}
+            </span>
+            <span
+              class="whitespace-nowrap"
+              :class="dateRangeText && 'border-l border-default pl-3'"
+              >{{
+                $t('plural.photo', { count: stats.total }, stats.total)
+              }}</span
+            >
           </template>
           <template v-else>{{ $t('ui.stats.noPhotosTip') }}</template>
         </p>

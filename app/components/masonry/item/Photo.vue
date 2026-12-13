@@ -50,17 +50,10 @@ const intersectionObserverRef = ref<IntersectionObserver | null>(null)
 const processingState = getProcessingState(props.photo.id)
 
 const naturalAspectRatio = computed(() => {
-  // Priority 1: Use aspectRatio from photo data if available
-  if (props.photo.aspectRatio) {
-    return props.photo.aspectRatio
-  }
-
-  // Priority 2: Calculate from width and height if available
-  if (props.photo.width && props.photo.height) {
-    return props.photo.width / props.photo.height
-  }
-
-  // Fallback: Default aspect ratio
+  const ratio = Number(props.photo.aspectRatio)
+  if (Number.isFinite(ratio) && ratio > 0) return ratio
+  const { width, height } = props.photo
+  if (width && height && width > 0 && height > 0) return width / height
   return 1.2
 })
 
@@ -105,13 +98,30 @@ const contentTitle = computed(() => {
 const contentDescription = computed(() =>
   sanitizePhotoDescription(props.photo.description),
 )
-const hasExposureParameters = computed(
-  () =>
-    !!formattedFocalLength.value ||
-    !!props.photo.exif?.FNumber ||
-    !!props.photo.exif?.ExposureTime ||
-    !!props.photo.exif?.ISO,
-)
+const camera = computed(() => {
+  const exif = props.photo.exif
+  return exif?.Make || exif?.Model
+    ? formatCameraInfo(exif.Make, exif.Model)
+    : ''
+})
+const exposure = computed(() => {
+  const exif = props.photo.exif
+  return [
+    { icon: 'lucide:focus', text: formattedFocalLength.value },
+    { icon: 'lucide:aperture', text: exif?.FNumber ? 'ƒ/' + exif.FNumber : '' },
+    {
+      icon: 'lucide:timer',
+      text: exif?.ExposureTime ? formatExposureTime(exif.ExposureTime) : '',
+    },
+    { icon: '', text: exif?.ISO ? 'ISO ' + exif.ISO : '' },
+  ].filter((item) => item.text)
+})
+const hasExposureParameters = computed(() => exposure.value.length > 0)
+const dayjs = useDayjs()
+const takenAt = computed(() => {
+  const date = props.photo.dateTaken && dayjs(props.photo.dateTaken)
+  return date && date.isValid() ? date : null
+})
 const thumbnailSizes = computed(() =>
   isFeed.value
     ? '(max-width: 1024px) 100vw, 960px'
@@ -121,7 +131,7 @@ const thumbnailSizes = computed(() =>
 const bigFrameStyle = computed(() =>
   isBig.value
     ? {
-        width: `min(100%, calc(78svh * ${naturalAspectRatio.value}), calc(900px * ${naturalAspectRatio.value}))`,
+        width: `min(100%, calc(var(--frame-height, 78svh) * ${naturalAspectRatio.value}), calc(900px * ${naturalAspectRatio.value}))`,
         marginInline: 'auto',
       }
     : undefined,
@@ -519,13 +529,17 @@ onUnmounted(() => {
     :aria-label="contentTitle ? `查看照片：${contentTitle}` : '查看照片详情'"
     :class="{
       'flex flex-col sm:py-2': isBig,
+      'with-photo-notes':
+        isFeed &&
+        showBigPhotoInfo &&
+        (hasExposureParameters || camera || formattedLocation || takenAt),
     }"
     :style="{
       transform: 'translateZ(0)',
     }"
     @click="handleClick"
-    @keydown.enter.prevent="handleClick"
-    @keydown.space.prevent="handleClick"
+    @keydown.enter.self.prevent="handleClick"
+    @keydown.space.self.prevent="handleClick"
     @mouseenter="handleMouseEnter"
     @mouseleave="handleMouseLeave"
     @touchstart="handleTouchStart"
@@ -658,7 +672,7 @@ onUnmounted(() => {
           </div>
           <div
             v-if="showPhotoInfo && photo.tags?.length"
-            class="mt-1 flex items-center gap-1"
+            class="mt-1 flex items-center gap-1 overflow-hidden"
           >
             <UBadge
               v-for="tag in photo.tags"
@@ -671,77 +685,32 @@ onUnmounted(() => {
             </UBadge>
           </div>
           <div v-if="showPhotoInfo">
-            <!-- Camera info from EXIF if available -->
             <div
-              v-if="photo.exif && (photo.exif.Make || photo.exif.Model)"
-              class="text-sm opacity-70 mt-1 flex items-center gap-1"
+              v-if="camera"
+              class="mt-1 flex items-center gap-1 text-xs opacity-80"
             >
               <Icon
                 name="lucide:camera"
-                class="size-4"
+                class="size-3.5 shrink-0"
               />
-              <span class="text-xs font-medium text-ellipsis line-clamp-1">
-                {{ formatCameraInfo(photo.exif.Make, photo.exif.Model) }}
-              </span>
+              <span class="truncate">{{ camera }}</span>
             </div>
-            <!-- Photo specs from EXIF -->
             <div
-              v-if="
-                photo.exif &&
-                (photo.exif.FocalLengthIn35mmFormat ||
-                  photo.exif.FNumber ||
-                  photo.exif.ExposureTime ||
-                  photo.exif.ISO)
-              "
-              class="text-sm opacity-70 mt-1 flex gap-2"
+              v-if="hasExposureParameters"
+              class="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs tabular-nums opacity-80"
             >
-              <div
-                v-if="photo.exif.FocalLengthIn35mmFormat"
-                class="flex items-center gap-0.5"
+              <span
+                v-for="item in exposure"
+                :key="item.icon"
+                class="inline-flex items-center gap-1 whitespace-nowrap"
               >
                 <Icon
-                  name="lucide:focus"
-                  class="-mt-0.5 size-4"
+                  v-if="item.icon"
+                  :name="item.icon"
+                  class="size-3.5"
                 />
-                <span class="text-xs font-medium">
-                  {{ photo.exif.FocalLengthIn35mmFormat }}
-                </span>
-              </div>
-              <div
-                v-if="photo.exif.FNumber"
-                class="flex items-center gap-0.5"
-              >
-                <Icon
-                  name="lucide:aperture"
-                  class="-mt-0.5 size-4"
-                />
-                <span class="text-xs font-medium">
-                  f/{{ photo.exif.FNumber }}
-                </span>
-              </div>
-              <div
-                v-if="photo.exif.ExposureTime"
-                class="flex items-center gap-0.5"
-              >
-                <Icon
-                  name="lucide:gauge"
-                  class="-mt-0.5 size-4"
-                />
-                <span class="text-xs font-medium">
-                  {{ formatExposureTime(photo.exif.ExposureTime) }}
-                </span>
-              </div>
-              <div
-                v-if="photo.exif.ISO"
-                class="flex items-center gap-0.5"
-              >
-                <span
-                  class="inline-flex h-4 min-w-5 items-center justify-center border border-current px-0.5 text-[9px] font-semibold leading-none"
-                >
-                  ISO
-                </span>
-                <span class="text-xs font-medium">{{ photo.exif.ISO }}</span>
-              </div>
+                {{ item.text }}
+              </span>
             </div>
           </div>
         </div>
@@ -771,232 +740,89 @@ onUnmounted(() => {
       v-if="
         isFeed &&
         showBigPhotoInfo &&
-        (hasExposureParameters ||
-          photo.exif?.Make ||
-          photo.exif?.Model ||
-          formattedLocation ||
-          photo.dateTaken)
+        (hasExposureParameters || camera || formattedLocation || takenAt)
       "
-      class="relative mx-auto w-full max-w-[22rem] border-b border-neutral-200/70 px-10 py-2 sm:max-w-6xl sm:px-12 sm:py-4 dark:border-neutral-800/70"
+      class="photo-byline relative mx-auto w-full max-w-6xl px-9 py-2.5 font-sans sm:px-12 sm:py-4"
     >
-      <div class="min-w-0 font-sans sm:hidden">
-        <div class="flex min-w-0 flex-col items-center gap-1 text-center">
-          <div
-            v-if="hasExposureParameters"
-            class="flex max-w-full flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 text-[11px] leading-4 text-neutral-800 tabular-nums dark:text-neutral-200"
-          >
-            <span
-              v-if="formattedFocalLength"
-              class="inline-flex items-center gap-1 whitespace-nowrap"
-            >
-              <Icon
-                name="lucide:focus"
-                class="size-3 text-neutral-500"
-              />
-              {{ formattedFocalLength }}
-            </span>
-            <span
-              v-if="photo.exif?.FNumber"
-              class="inline-flex items-center gap-1 whitespace-nowrap"
-            >
-              <Icon
-                name="lucide:aperture"
-                class="size-3 text-neutral-500"
-              />
-              ƒ/{{ photo.exif.FNumber }}
-            </span>
-            <span
-              v-if="photo.exif?.ExposureTime"
-              class="inline-flex items-center gap-1 whitespace-nowrap"
-            >
-              <Icon
-                name="lucide:timer"
-                class="size-3 text-neutral-500"
-              />
-              {{ formatExposureTime(photo.exif.ExposureTime) }}
-            </span>
-            <span
-              v-if="photo.exif?.ISO"
-              class="whitespace-nowrap"
-            >
-              ISO {{ photo.exif.ISO }}
-            </span>
-          </div>
-
-          <div
-            v-if="formattedLocation"
-            class="flex max-w-full min-w-0 items-center justify-center gap-1 text-xs font-medium leading-4 text-neutral-700 dark:text-neutral-200"
-            aria-label="拍摄位置"
-          >
-            <Icon
-              name="lucide:map-pin"
-              class="size-3 shrink-0"
-            />
-            <span
-              class="min-w-0 truncate"
-              :title="formattedLocation"
-              >{{ formattedLocation }}</span
-            >
-          </div>
-
-          <div
-            v-if="photo.exif?.Make || photo.exif?.Model || photo.dateTaken"
-            class="flex min-w-0 flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 text-[11px] leading-4 text-neutral-500 dark:text-neutral-400"
-          >
-            <span
-              v-if="photo.exif?.Make || photo.exif?.Model"
-              class="inline-flex min-w-0 max-w-full items-center gap-1"
-            >
-              <Icon
-                name="lucide:camera"
-                class="size-3 shrink-0"
-              />
-              <span class="truncate">{{
-                formatCameraInfo(photo.exif.Make, photo.exif.Model)
-              }}</span>
-            </span>
-            <time
-              v-if="photo.dateTaken"
-              :datetime="$dayjs(photo.dateTaken).toISOString()"
-              class="inline-flex items-center gap-1 whitespace-nowrap tabular-nums"
-            >
-              <Icon
-                name="lucide:clock-3"
-                class="size-3"
-              />
-              {{ $dayjs(photo.dateTaken).format('YYYY.MM.DD HH:mm') }}
-            </time>
-          </div>
-        </div>
-      </div>
-
-      <div
-        class="hidden min-w-0 flex-wrap items-start justify-center gap-x-8 gap-y-3 font-sans text-sm leading-6 text-neutral-800 sm:flex dark:text-neutral-200"
+      <dl
+        class="photo-notes flex min-w-0 flex-wrap items-start justify-center gap-x-2 gap-y-1 text-center text-[12px] leading-4 text-neutral-700 tabular-nums sm:gap-x-5 sm:gap-y-3 sm:text-sm sm:leading-5 dark:text-neutral-200"
       >
         <div
           v-if="hasExposureParameters"
-          class="min-w-0 text-center tabular-nums"
-          aria-label="拍摄参数"
+          class="exposure-group w-full min-w-0 sm:w-auto"
         >
-          <span
-            class="mb-0.5 block text-xs text-neutral-500 dark:text-neutral-400"
-            >参数</span
-          >
-          <span
-            class="flex flex-wrap items-center justify-center gap-x-3 gap-y-1"
+          <dt>拍摄参数</dt>
+          <dd
+            class="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 sm:gap-x-3"
           >
             <span
-              v-if="formattedFocalLength"
+              v-for="item in exposure"
+              :key="item.icon"
               class="inline-flex items-center gap-1 whitespace-nowrap"
             >
               <Icon
-                name="lucide:focus"
-                class="size-4 text-neutral-500"
+                v-if="item.icon"
+                :name="item.icon"
               />
-              {{ formattedFocalLength }}
+              {{ item.text }}
             </span>
-            <span
-              v-if="photo.exif?.FNumber"
-              class="inline-flex items-center gap-1 whitespace-nowrap"
-            >
-              <Icon
-                name="lucide:aperture"
-                class="size-4 text-neutral-500"
-              />
-              ƒ/{{ photo.exif.FNumber }}
-            </span>
-            <span
-              v-if="photo.exif?.ExposureTime"
-              class="inline-flex items-center gap-1 whitespace-nowrap"
-            >
-              <Icon
-                name="lucide:timer"
-                class="size-4 text-neutral-500"
-              />
-              {{ formatExposureTime(photo.exif.ExposureTime) }}
-            </span>
-            <span
-              v-if="photo.exif?.ISO"
-              class="whitespace-nowrap"
-            >
-              ISO {{ photo.exif.ISO }}
-            </span>
-          </span>
+          </dd>
         </div>
-
         <div
-          v-if="photo.exif?.Make || photo.exif?.Model"
-          class="min-w-0 max-w-56 text-center"
-          aria-label="相机"
+          v-if="camera"
+          class="min-w-0 max-w-full sm:max-w-52"
+          :class="{
+            'hidden sm:block': hasExposureParameters && formattedLocation,
+          }"
         >
-          <span
-            class="mb-0.5 block text-xs text-neutral-500 dark:text-neutral-400"
-            >相机</span
-          >
-          <span
+          <dt>相机</dt>
+          <dd
             class="flex min-w-0 items-center justify-center gap-1.5"
-            :title="formatCameraInfo(photo.exif.Make, photo.exif.Model)"
+            :title="camera"
           >
-            <Icon
-              name="lucide:camera"
-              class="size-4 shrink-0 text-neutral-500"
-            />
-            <span class="min-w-0 truncate">{{
-              formatCameraInfo(photo.exif.Make, photo.exif.Model)
-            }}</span>
-          </span>
+            <Icon name="lucide:camera" />
+            <span class="truncate">{{ camera }}</span>
+          </dd>
         </div>
-
         <div
           v-if="formattedLocation"
-          class="min-w-0 max-w-64 text-center"
-          aria-label="拍摄位置"
+          class="min-w-0 max-w-full sm:max-w-64"
         >
-          <span
-            class="mb-0.5 block text-xs text-neutral-500 dark:text-neutral-400"
-            >位置</span
-          >
-          <span
+          <dt>拍摄地点</dt>
+          <dd
             class="flex min-w-0 items-center justify-center gap-1.5"
             :title="formattedLocation"
           >
-            <Icon
-              name="lucide:map-pin"
-              class="size-4 shrink-0 text-neutral-500"
-            />
-            <span class="min-w-0 truncate">{{ formattedLocation }}</span>
-          </span>
+            <Icon name="lucide:map-pin" />
+            <span class="truncate">{{ formattedLocation }}</span>
+          </dd>
         </div>
-
         <div
-          v-if="photo.dateTaken"
-          class="text-center"
-          aria-label="拍摄时间"
+          v-if="takenAt"
+          class="shrink-0"
+          :class="{
+            'hidden sm:block':
+              hasExposureParameters || (formattedLocation && camera),
+          }"
         >
-          <span
-            class="mb-0.5 block text-xs text-neutral-500 dark:text-neutral-400"
-            >时间</span
-          >
-          <time
-            :datetime="$dayjs(photo.dateTaken).toISOString()"
-            class="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums"
-          >
-            <Icon
-              name="lucide:clock-3"
-              class="size-4 text-neutral-500"
-            />
-            {{ $dayjs(photo.dateTaken).format('YYYY.MM.DD · HH:mm') }}
-          </time>
+          <dt>拍摄时间</dt>
+          <dd>
+            <time
+              :datetime="takenAt.toISOString()"
+              class="inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Icon name="lucide:clock-3" />
+              {{ takenAt.format('YYYY.MM.DD · HH:mm') }}
+            </time>
+          </dd>
         </div>
-      </div>
-
+      </dl>
       <UTooltip text="查看详情">
         <UButton
           icon="lucide:ellipsis"
           color="neutral"
           variant="ghost"
-          size="sm"
-          class="absolute right-1 top-1/2 -translate-y-1/2 sm:right-2"
+          class="absolute right-0 top-1/2 size-9 -translate-y-1/2 justify-center text-muted sm:right-2"
           aria-label="查看详情"
           @click.stop="emit('openViewer', index)"
         />
@@ -1006,6 +832,76 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.photo-byline {
+  container-type: inline-size;
+}
+@media (min-width: 900px) {
+  .photo-item.with-photo-notes {
+    --frame-height: clamp(54svh, calc(100svh - 13.5rem), 78svh);
+  }
+}
+@container (max-width: 15.5rem) {
+  .photo-notes .exposure-group dd {
+    column-gap: 0.35rem;
+  }
+  .photo-notes .exposure-group span {
+    gap: 0.1rem;
+  }
+}
+.photo-notes dt {
+  margin-bottom: 0.45rem;
+  font-family: var(--font-display);
+  font-size: 0.875rem;
+  color: var(--ui-text-muted);
+}
+.photo-notes dd {
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.photo-notes :deep(.iconify) {
+  flex-shrink: 0;
+  width: 1.075em;
+  height: 1.075em;
+  color: var(--ui-text-toned);
+}
+@media (min-width: 640px) {
+  .photo-notes {
+    flex-wrap: nowrap;
+    align-items: start;
+  }
+  .photo-notes .exposure-group {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+  .photo-notes dd {
+    min-height: 1.25rem;
+  }
+  @container (min-width: 55rem) {
+    .photo-notes {
+      column-gap: 2.6rem;
+    }
+  }
+  @container (max-width: 47rem) {
+    .photo-notes:has(> :nth-child(3)) {
+      flex-wrap: wrap;
+    }
+    .photo-notes:has(> :nth-child(3)) .exposure-group {
+      width: 100%;
+    }
+    .photo-notes:has(> :nth-child(3)) > div:not(.exposure-group, .shrink-0) {
+      max-width: calc((100% - 12rem) / 2);
+    }
+  }
+}
+@media (max-width: 639px) {
+  .photo-notes dt {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
 .photo-thumb-overlay {
   opacity: 0;
   transform: translateY(0.75rem);

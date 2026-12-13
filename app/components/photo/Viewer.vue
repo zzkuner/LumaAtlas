@@ -830,7 +830,7 @@ const swiperModules = [Navigation, Keyboard, Virtual]
                         :animate="{ opacity: 1, y: 0 }"
                         :exit="{ opacity: 0, y: 10 }"
                         :transition="{ duration: 0.2 }"
-                        class="absolute bottom-4 left-4 z-20 border border-neutral-200 bg-white/90 px-3 py-1.5 shadow-sm backdrop-blur-md dark:border-white/15 dark:bg-black/70"
+                        class="absolute bottom-4 left-4 z-20 rounded-full border border-neutral-200 bg-white/90 px-3 py-1.5 shadow-sm backdrop-blur-md dark:border-white/15 dark:bg-black/70"
                       >
                         <span
                           class="font-medium text-neutral-800 dark:text-white"
@@ -839,33 +839,16 @@ const swiperModules = [Navigation, Keyboard, Virtual]
                       </motion.div>
                     </AnimatePresence>
 
-                    <!-- 操作提示 -->
-                    <AnimatePresence>
-                      <motion.div
-                        v-if="!isImageZoomed && !isLivePhotoPlaying"
-                        :initial="{ opacity: 0, scale: 0.95 }"
-                        :animate="{ opacity: 0.6, scale: 1 }"
-                        :exit="{ opacity: 0, scale: 0.95 }"
-                        :transition="{ duration: 0.2 }"
-                        class="absolute bottom-6 left-1/2 z-20 -translate-x-1/2 border border-neutral-200 bg-white/90 px-2.5 py-1.5 text-xs font-medium text-neutral-600 shadow-sm backdrop-blur-md dark:border-white/15 dark:bg-black/70 dark:text-neutral-300"
-                      >
-                        <span v-if="currentPhoto?.isLivePhoto && isMobile">
-                          {{ $t('viewer.hint.livePhoto.mobile') }}
-                        </span>
-                        <span
-                          v-else-if="currentPhoto?.isLivePhoto && !isMobile"
-                        >
-                          {{ $t('viewer.hint.livePhoto.desktop') }}
-                        </span>
-                        <span v-else>
-                          {{
-                            isMobile
-                              ? $t('viewer.hint.mobile')
-                              : $t('viewer.hint.desktop')
-                          }}
-                        </span>
-                      </motion.div>
-                    </AnimatePresence>
+                    <span
+                      v-if="currentPhoto?.isLivePhoto"
+                      class="sr-only"
+                    >
+                      {{
+                        isMobile
+                          ? $t('viewer.hint.livePhoto.mobile')
+                          : $t('viewer.hint.livePhoto.desktop')
+                      }}
+                    </span>
 
                     <!-- 表态按钮 -->
                     <AnimatePresence>
@@ -923,7 +906,7 @@ const swiperModules = [Navigation, Keyboard, Virtual]
                             :while-tap="{ scale: 0.88 }"
                             :class="[
                               'pointer-events-auto flex items-center justify-center gap-2 cursor-pointer',
-                              'px-3 h-10 rounded-md',
+                              'size-11 rounded-full sm:h-10 sm:w-auto sm:px-3',
                               'backdrop-blur-md border shadow-sm',
                               'transition-all duration-200',
                               selectedReaction
@@ -932,6 +915,12 @@ const swiperModules = [Navigation, Keyboard, Virtual]
                               'hover:bg-neutral-50 dark:hover:bg-neutral-900',
                             ]"
                             @pointerdown="handleReactionButtonPointerDown"
+                            :aria-label="
+                              selectedReaction
+                                ? $t('viewer.reaction.change')
+                                : $t('viewer.reaction.add')
+                            "
+                            :aria-expanded="showReactionPicker"
                             @click="toggleReactionPicker"
                           >
                             <Icon
@@ -941,10 +930,12 @@ const swiperModules = [Navigation, Keyboard, Virtual]
                             />
                             <Icon
                               v-else
-                              name="tabler:mood-smile"
+                              name="lucide:smile"
                               class="text-xl"
                             />
-                            <div class="flex flex-col items-start gap-0.5">
+                            <div
+                              class="sr-only sm:not-sr-only sm:flex sm:flex-col sm:items-start sm:gap-0.5"
+                            >
                               <span class="text-sm font-medium leading-none">
                                 {{
                                   selectedReaction

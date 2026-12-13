@@ -1,6 +1,7 @@
 import { createReadStream, promises as fs } from 'node:fs'
 import { getStorageManager } from '../../plugins/3.storage'
 import { resolveExistingStoragePath } from '../../services/storage/path-security'
+import { serveStorageAsset } from '../../services/storage/serve-asset'
 // lightweight: avoid TS type dep; fallback when not resolvable
 const guessContentType = (filePath: string): string => {
   const ext = (filePath.split('.').pop() || '').toLowerCase()
@@ -36,20 +37,11 @@ export default defineEventHandler(async (event) => {
 
   const p = getRouterParam(event, 'path') || ''
   const relPathRaw = Array.isArray(p) ? p.join('/') : p
-  // handle CJK characters in URL
-  const decodedPath = decodeURIComponent(relPathRaw)
-  const unsafeRelPath = decodedPath
-    .replace(/\\/g, '/')
-    .replace(/\/+/g, '/')
-    .replace(/^\/+/, '')
-
-  const relPath = await assertPhotoAssetAccess(event, unsafeRelPath)
-
   if (provider.config?.provider !== 'local') {
-    const encodedKey = relPath.split('/').map(encodeURIComponent).join('/')
-    return sendRedirect(event, `/image/${encodedKey}`, 302)
+    return serveStorageAsset(event, provider, relPathRaw)
   }
 
+  const relPath = await assertPhotoAssetAccess(event, relPathRaw)
   const basePath = (provider as any).config.basePath as string
 
   try {

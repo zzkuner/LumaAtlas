@@ -1,4 +1,5 @@
 import { desc } from 'drizzle-orm'
+import { withPhotoDelivery } from '~~/server/services/storage/photo-delivery'
 
 export default eventHandler(async (event) => {
   await requireAdminSession(event)
@@ -8,4 +9,5 @@ export default eventHandler(async (event) => {
     .from(tables.photos)
     .orderBy(desc(tables.photos.dateTaken))
     .all()
+    .map((row) => withPhotoDelivery(event, row))
 })

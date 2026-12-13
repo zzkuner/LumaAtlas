@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm'
+import { withPhotoDelivery } from '~~/server/services/storage/photo-delivery'
 
 export default eventHandler(async (event) => {
   await requireAdminSession(event)
@@ -22,7 +23,7 @@ export default eventHandler(async (event) => {
       .where(eq(tables.photos.id, photoId))
       .limit(1)
 
-    const photo = photos[0]
+    const photo = photos[0] && withPhotoDelivery(event, photos[0])
     if (!photo) {
       throw createError({
         statusCode: 404,

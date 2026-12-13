@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { r2DeliverySchema } from '~~/shared/types/storage'
 import { settingsManager } from '~~/server/services/settings/settingsManager'
 import {
   localStorageConfigSchema,
@@ -30,6 +31,19 @@ export default eventHandler(async (event) => {
   switch (event.method) {
     case 'GET':
       return storageConfig
+    case 'PATCH': {
+      if (storageConfig.config.provider !== 'r2') {
+        throw createError({
+          statusCode: 400,
+          statusMessage: 'Not an R2 provider',
+        })
+      }
+      const delivery = await readValidatedBody(event, r2DeliverySchema.parse)
+      await settingsManager.storage.updateProvider(storageConfigId, {
+        config: delivery,
+      })
+      return { success: true }
+    }
     case 'PUT': {
       const updatedStorageConfig = await readValidatedBody(
         event,

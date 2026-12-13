@@ -1,4 +1,11 @@
+import type { Readable } from 'node:stream'
 import type { StorageConfig } from '.'
+
+export interface StorageAsset {
+  body: Buffer | Readable
+  size?: number
+  etag?: string
+}
 
 export interface StorageObject {
   key: string
@@ -23,6 +30,7 @@ export interface StorageProvider {
   ): Promise<StorageObject>
   delete(key: string): Promise<void>
   get(key: string): Promise<Buffer | null>
+  openForDelivery?(key: string): Promise<StorageAsset | null>
   getPublicUrl(key: string): string
   getSignedUrl?(
     key: string,

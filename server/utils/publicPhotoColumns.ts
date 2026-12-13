@@ -1,4 +1,7 @@
 import { tables } from '~~/server/utils/db'
+import type { H3Event } from 'h3'
+import { withPhotoDelivery } from '../services/storage/photo-delivery'
+import { sanitizePhotoContent } from '../../shared/utils/photo-content'
 import type { Photo } from '~~/server/utils/db'
 
 // Keep storage credentials, object keys, and import bookkeeping server-side.
@@ -28,3 +31,23 @@ export const publicPhotoColumns = {
 }
 
 export type PublicPhoto = Pick<Photo, keyof typeof publicPhotoColumns>
+
+export const photoDeliveryColumns = {
+  ...publicPhotoColumns,
+  storageKey: tables.photos.storageKey,
+  thumbnailKey: tables.photos.thumbnailKey,
+  livePhotoVideoKey: tables.photos.livePhotoVideoKey,
+}
+
+export function presentPhoto(
+  event: H3Event,
+  row: Pick<Photo, keyof typeof photoDeliveryColumns>,
+): PublicPhoto {
+  const {
+    storageKey: _original,
+    thumbnailKey: _thumb,
+    livePhotoVideoKey: _video,
+    ...photo
+  } = withPhotoDelivery(event, row)
+  return sanitizePhotoContent(photo)
+}

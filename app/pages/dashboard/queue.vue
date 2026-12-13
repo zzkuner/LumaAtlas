@@ -21,7 +21,12 @@ const isClearConfirmOpen = ref(false)
 const includeCompleted = ref(true)
 const includeFailed = ref(false)
 const deleteTargetTaskId = ref<number | null>(null)
-const statusFilter = ref<string>('all')
+const statusFilter = ref(
+  useRoute().query.status === 'failed' ? 'failed' : 'all',
+)
+const toggleStatus = (value: string) => {
+  statusFilter.value = statusFilter.value === value ? 'all' : value
+}
 const typeFilter = ref<string>('all')
 const page = ref(1)
 watch([statusFilter, typeFilter], () => {
@@ -107,7 +112,10 @@ const clearNonActiveTasks = async () => {
 }
 
 // 重试单个任务
+const retrying = ref(new Set<number>())
 const retryTask = async (taskId: number) => {
+  if (retrying.value.has(taskId) || isLoading.value) return
+  retrying.value.add(taskId)
   try {
     await $fetch('/api/queue/task/retry', {
       method: 'POST',
@@ -127,11 +135,14 @@ const retryTask = async (taskId: number) => {
       description: error?.message || '重试任务失败',
       color: 'error',
     })
+  } finally {
+    retrying.value.delete(taskId)
   }
 }
 
 // 批量重试失败任务
 const retryAllFailedTasks = async () => {
+  if (retrying.value.size || isLoading.value) return
   try {
     isLoading.value = true
     const result = await $fetch('/api/queue/task/retry-batch', {
@@ -206,7 +217,7 @@ const getStatusColor = (
 
 // 状态选项
 const statusOptions = [
-  { label: $t('dashboard.queue.filters.all'), value: 'all' },
+  { label: '全部状态', value: 'all' },
   { label: $t('dashboard.queue.status.pending'), value: 'pending' },
   { label: $t('dashboard.queue.status.in-stages'), value: 'in-stages' },
   { label: $t('dashboard.queue.status.completed'), value: 'completed' },
@@ -215,7 +226,7 @@ const statusOptions = [
 
 // 类型选项
 const typeOptions = [
-  { label: $t('dashboard.queue.filters.all'), value: 'all' },
+  { label: '全部类型', value: 'all' },
   { label: $t('dashboard.queue.types.photo'), value: 'photo' },
   {
     label: $t('dashboard.queue.types.live-photo-video'),
@@ -378,9 +389,9 @@ onBeforeUnmount(() => {
           <UDropdownMenu
             :items="mobileActions"
             :content="{ align: 'end' }"
-            class="lg:hidden"
           >
             <UButton
+              class="lg:hidden"
               icon="lucide:ellipsis"
               color="neutral"
               variant="ghost"
@@ -394,7 +405,9 @@ onBeforeUnmount(() => {
     </template>
 
     <template #body>
-      <div class="flex min-w-0 flex-col gap-6">
+      <div
+        class="mx-auto w-full max-w-7xl flex min-w-0 flex-col gap-3 sm:gap-5"
+      >
         <!-- 状态指示器 -->
         <div class="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
           <DashboardIndicator
@@ -402,32 +415,47 @@ onBeforeUnmount(() => {
             icon="tabler:clock"
             color="orange"
             :value="queueStats.pending"
+            clickable
+            :active="statusFilter === 'pending'"
+            @click="toggleStatus('pending')"
           />
           <DashboardIndicator
             :title="$t('dashboard.queue.indicator.processing')"
             icon="tabler:loader"
             color="blue"
             :value="queueStats.processing"
+            clickable
+            :active="statusFilter === 'in-stages'"
+            @click="toggleStatus('in-stages')"
           />
           <DashboardIndicator
             :title="$t('dashboard.queue.indicator.completed')"
             icon="tabler:check"
             color="green"
             :value="queueStats.completed"
+            clickable
+            :active="statusFilter === 'completed'"
+            @click="toggleStatus('completed')"
           />
           <DashboardIndicator
             :title="$t('dashboard.queue.indicator.failed')"
             icon="tabler:alert-triangle"
             color="red"
             :value="queueStats.failed"
+            clickable
+            :active="statusFilter === 'failed'"
+            @click="toggleStatus('failed')"
           />
         </div>
 
         <!-- 筛选器和表格 -->
-        <UCard class="min-w-0 overflow-hidden">
+        <UCard
+          class="min-w-0 overflow-hidden"
+          :ui="{ header: 'p-3 sm:p-4', body: 'p-3 sm:p-4' }"
+        >
           <template #header>
             <div
-              class="flex flex-col gap-3 pb-2 lg:flex-row lg:items-center lg:justify-between"
+              class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"
             >
               <h2 class="text-base font-semibold sm:text-lg">
                 队列任务
@@ -436,10 +464,10 @@ onBeforeUnmount(() => {
                 >
               </h2>
               <div
-                class="grid w-full grid-cols-1 gap-2 sm:grid-cols-2 lg:flex lg:w-auto"
+                class="grid w-full grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2 lg:flex lg:w-auto"
               >
                 <div class="min-w-0">
-                  <p class="mb-1 text-xs text-muted">状态</p>
+                  <p class="sr-only">状态</p>
                   <USelectMenu
                     v-model="statusFilter"
                     :items="statusOptions"
@@ -452,7 +480,7 @@ onBeforeUnmount(() => {
                   />
                 </div>
                 <div class="min-w-0">
-                  <p class="mb-1 text-xs text-muted">类型</p>
+                  <p class="sr-only">类型</p>
                   <USelectMenu
                     v-model="typeFilter"
                     :items="typeOptions"
@@ -472,6 +500,7 @@ onBeforeUnmount(() => {
             <!-- 桌面端任务表格 -->
             <UTable
               v-model:expanded="expanded"
+              :get-row-id="(row) => String(row.id)"
               :data="queueData?.data || []"
               :columns="columns"
               :loading="isLoading"
@@ -543,6 +572,8 @@ onBeforeUnmount(() => {
                     size="xs"
                     variant="soft"
                     color="warning"
+                    :loading="retrying.has(row.original.id)"
+                    :disabled="isLoading"
                     @click="retryTask(row.original.id)"
                   >
                     {{ $t('dashboard.queue.buttons.retry') }}
@@ -553,6 +584,7 @@ onBeforeUnmount(() => {
                     size="xs"
                     variant="soft"
                     color="error"
+                    :disabled="retrying.has(row.original.id) || isLoading"
                     @click="deleteTargetTaskId = row.original.id"
                   >
                     {{ $t('dashboard.queue.buttons.delete') }}
@@ -638,7 +670,7 @@ onBeforeUnmount(() => {
             </UTable>
 
             <!-- 手机端任务卡片 -->
-            <div class="space-y-3 lg:hidden">
+            <div class="divide-y divide-default lg:hidden">
               <div
                 v-if="isLoading && !queueData?.data?.length"
                 class="flex min-h-32 items-center justify-center text-sm text-muted"
@@ -664,7 +696,7 @@ onBeforeUnmount(() => {
               <article
                 v-for="task in queueData?.data || []"
                 :key="task.id"
-                class="rounded-md border border-default bg-default p-3"
+                class="min-w-0 py-3 first:pt-0 last:pb-0"
               >
                 <div class="flex min-w-0 items-start justify-between gap-3">
                   <div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -705,7 +737,7 @@ onBeforeUnmount(() => {
                 </div>
 
                 <dl
-                  class="mt-3 grid grid-cols-1 gap-x-3 gap-y-2 text-sm min-[360px]:grid-cols-2"
+                  class="mt-2 grid grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] gap-x-2 gap-y-2 text-xs tabular-nums sm:text-sm"
                 >
                   <div class="min-w-0">
                     <dt class="text-xs text-muted">
@@ -750,6 +782,8 @@ onBeforeUnmount(() => {
                     size="xs"
                     variant="soft"
                     color="warning"
+                    :loading="retrying.has(task.id)"
+                    :disabled="isLoading"
                     @click="retryTask(task.id)"
                   >
                     {{ $t('dashboard.queue.buttons.retry') }}
@@ -759,6 +793,7 @@ onBeforeUnmount(() => {
                     size="xs"
                     variant="soft"
                     color="error"
+                    :disabled="retrying.has(task.id) || isLoading"
                     @click="deleteTargetTaskId = task.id"
                   >
                     {{ $t('dashboard.queue.buttons.delete') }}
@@ -789,7 +824,7 @@ onBeforeUnmount(() => {
                   </div>
 
                   <div v-if="task.status === 'failed' && task.errorMessage">
-                    <p class="mb-1 text-xs text-muted">
+                    <p class="sr-only">
                       {{ $t('dashboard.queue.table.errorMessage') }}
                     </p>
                     <p
@@ -800,7 +835,7 @@ onBeforeUnmount(() => {
                   </div>
 
                   <div>
-                    <p class="mb-1 text-xs text-muted">Payload</p>
+                    <p class="sr-only">Payload</p>
                     <pre
                       class="max-w-full overflow-x-auto rounded-md bg-elevated p-2 text-xs"
                       >{{ JSON.stringify(task.payload, null, 2) }}</pre

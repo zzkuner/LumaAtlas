@@ -1,6 +1,8 @@
 import { and, eq } from 'drizzle-orm'
-import { publicPhotoColumns } from '~~/server/utils/publicPhotoColumns'
-import { sanitizePhotoContent } from '~~/shared/utils/photo-content'
+import {
+  photoDeliveryColumns,
+  presentPhoto,
+} from '~~/server/utils/publicPhotoColumns'
 
 export default eventHandler(async (event) => {
   const db = useDB()
@@ -56,7 +58,7 @@ export default eventHandler(async (event) => {
           : orderedIds[0]) || null
       const coverPhoto = coverId
         ? db
-            .select(publicPhotoColumns)
+            .select(photoDeliveryColumns)
             .from(tables.photos)
             .where(eq(tables.photos.id, coverId))
             .get()
@@ -66,7 +68,7 @@ export default eventHandler(async (event) => {
         ...album,
         // 即使是空相册，也返回空数组而不是 undefined
         photoIds: orderedIds,
-        coverPhoto: coverPhoto ? sanitizePhotoContent(coverPhoto) : null,
+        coverPhoto: coverPhoto ? presentPhoto(event, coverPhoto) : null,
       }
     }),
   )

@@ -81,6 +81,7 @@ export default eventHandler(async (event) => {
     .orderBy(desc(tables.photos.dateTaken), desc(tables.photos.lastModified))
     .limit(limit)
     .all()
+    .map((photo) => withPhotoDelivery(event, photo))
 
   const requestUrl = getRequestURL(event)
   const origin = requestUrl.origin
@@ -127,3 +128,4 @@ export default eventHandler(async (event) => {
   </channel>
 </rss>`
 })
+import { withPhotoDelivery } from '../services/storage/photo-delivery'

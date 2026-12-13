@@ -1,7 +1,9 @@
 import { and, desc, eq, ne } from 'drizzle-orm'
 import z from 'zod'
-import { publicPhotoColumns } from '~~/server/utils/publicPhotoColumns'
-import { sanitizePhotoContent } from '~~/shared/utils/photo-content'
+import {
+  photoDeliveryColumns,
+  presentPhoto,
+} from '~~/server/utils/publicPhotoColumns'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -30,7 +32,7 @@ export default eventHandler(async (event) => {
   }
 
   const candidates = db
-    .select(publicPhotoColumns)
+    .select(photoDeliveryColumns)
     .from(tables.photos)
     .where(
       and(
@@ -100,7 +102,7 @@ export default eventHandler(async (event) => {
       }
 
       return {
-        photo: sanitizePhotoContent(photo),
+        photo: presentPhoto(event, photo),
         score,
         reasons: [...new Set(reasons)],
       }

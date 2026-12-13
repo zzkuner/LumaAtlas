@@ -236,45 +236,46 @@ const {
 
 <template>
   <header
-    class="top-0 z-40 w-full shrink-0 backdrop-blur-xl"
+    class="gallery-header top-0 z-40 w-full shrink-0 backdrop-blur-xl"
     :class="
       mapOverlay
-        ? 'absolute border-b border-neutral-200/40 bg-white/80 dark:border-neutral-800/40 dark:bg-neutral-950/80'
-        : 'sticky border-b border-neutral-200/70 bg-white/95 dark:border-neutral-800/70 dark:bg-neutral-950/95'
+        ? 'absolute bg-white/65 dark:bg-neutral-950/65'
+        : 'sticky bg-white/90 dark:bg-neutral-950/90'
     "
   >
     <div
-      class="mx-auto px-4 py-3 sm:px-6 lg:px-8"
+      class="mx-auto px-3 pt-2 sm:px-5 sm:pt-3 lg:px-7 lg:py-3"
       :style="{ maxWidth: resolvedMaxWidth }"
     >
-      <div class="relative flex min-h-10 items-center justify-between gap-3">
+      <div
+        class="flex min-h-10 items-center justify-between gap-1 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:gap-5"
+      >
         <NuxtLink
           to="/"
-          class="inline-flex min-w-0 items-center gap-2 text-neutral-950 sm:gap-3 dark:text-white"
+          class="inline-flex min-w-0 w-fit max-w-full items-center gap-1.5 text-neutral-950 sm:gap-2.5 dark:text-white"
         >
           <img
             v-if="siteLogo"
             :src="siteLogo"
             :alt="siteTitle"
-            class="size-8 shrink-0 object-contain sm:size-9"
+            class="size-7 shrink-0 rounded-full object-contain sm:size-8"
           />
           <span
             v-else
-            class="flex size-8 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-neutral-800 sm:size-9 dark:bg-neutral-900 dark:text-neutral-200"
+            class="grid shrink-0 place-items-center text-neutral-800 dark:text-neutral-100"
           >
             <Icon
               name="lucide:aperture"
-              class="size-5"
+              class="size-6 sm:size-7"
             />
           </span>
-          <span
-            class="font-brand truncate text-lg font-normal sm:text-[1.6rem]"
-            >{{ siteTitle }}</span
-          >
+          <span class="font-brand truncate text-xl font-normal sm:text-2xl">{{
+            siteTitle
+          }}</span>
         </NuxtLink>
 
         <nav
-          class="absolute left-1/2 hidden -translate-x-1/2 items-center gap-8 font-sans text-sm text-neutral-500 lg:flex dark:text-neutral-400"
+          class="gallery-nav hidden items-center gap-9 font-display text-base text-neutral-500 lg:flex dark:text-neutral-400"
           aria-label="Primary navigation"
         >
           <NuxtLink
@@ -288,10 +289,12 @@ const {
           </NuxtLink>
         </nav>
 
-        <div class="flex shrink-0 items-center gap-0.5 font-sans">
+        <div
+          class="gallery-tools flex shrink-0 items-center gap-0.5 justify-self-end font-sans"
+        >
           <div
             v-if="showGalleryControls"
-            class="hidden items-center gap-0.5 rounded-md bg-neutral-100 p-1 sm:flex dark:bg-neutral-900"
+            class="gallery-layout mr-2 hidden items-center gap-0.5 rounded-lg bg-neutral-100/90 p-1 sm:flex dark:bg-white/8"
           >
             <UTooltip
               v-for="item in layoutItems"
@@ -332,12 +335,17 @@ const {
                       :label="item.label"
                       size="sm"
                       color="neutral"
-                      :variant="displayedColumnCount === item.value ? 'soft' : 'ghost'"
+                      :variant="
+                        displayedColumnCount === item.value ? 'soft' : 'ghost'
+                      "
                       class="justify-center"
                       @click="emit('update:columnCount', item.value)"
                     />
                   </div>
-                  <p class="mt-2 text-xs text-neutral-500" aria-live="polite">
+                  <p
+                    class="mt-2 text-xs text-neutral-500"
+                    aria-live="polite"
+                  >
                     {{ columnFeedback }}
                   </p>
                 </div>
@@ -360,8 +368,10 @@ const {
               />
             </UTooltip>
             <template #content>
-              <div class="w-[min(20rem,calc(100vw-2rem))] p-2.5 font-sans">
-                <p class="mb-2 px-1 text-[11px] text-neutral-500">展示方式</p>
+              <div
+                class="w-[min(20rem,calc(100vw-2rem))] bg-default p-3 font-sans"
+              >
+                <p class="mb-2 px-1 text-xs text-muted">展示方式</p>
                 <div
                   class="grid grid-cols-3 gap-1 rounded-md bg-neutral-100 p-1 dark:bg-neutral-900"
                   role="group"
@@ -396,12 +406,17 @@ const {
                       :label="item.label"
                       size="xs"
                       color="neutral"
-                      :variant="displayedColumnCount === item.value ? 'soft' : 'ghost'"
+                      :variant="
+                        displayedColumnCount === item.value ? 'soft' : 'ghost'
+                      "
                       class="justify-center text-xs"
                       @click="selectColumnCount(item.value)"
                     />
                   </div>
-                  <p class="mt-2 text-[11px] text-neutral-500" aria-live="polite">
+                  <p
+                    class="mt-2 text-xs text-muted"
+                    aria-live="polite"
+                  >
                     {{ columnFeedback }}
                   </p>
                 </template>
@@ -469,7 +484,6 @@ const {
             <UDrawer
               v-model:open="gallerySettingsOpen"
               title="浏览"
-              description="选择首页展示的照片范围"
               :ui="{
                 content: 'max-h-[88svh]',
                 body: 'p-0 sm:p-0',
@@ -490,21 +504,17 @@ const {
                   class="mx-auto w-full max-w-3xl overflow-y-auto px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6"
                 >
                   <section>
-                    <p class="mb-3 text-sm font-medium text-neutral-500">
-                      浏览照片
-                    </p>
-                    <div
-                      class="grid grid-cols-1 gap-2 min-[380px]:grid-cols-2 sm:grid-cols-3"
-                    >
+                    <div class="divide-y divide-default">
                       <button
                         v-for="item in viewItems"
                         :key="item.value"
                         type="button"
-                        class="flex min-h-20 items-start gap-3 rounded-md border p-3 text-left transition-colors min-[380px]:min-h-24"
+                        class="flex w-full min-h-14 items-center gap-3 py-2 text-left transition-colors"
+                        :aria-pressed="viewMode === item.value"
                         :class="
                           viewMode === item.value
-                            ? 'border-[var(--la-accent)] bg-neutral-100 text-neutral-950 dark:bg-neutral-900 dark:text-white'
-                            : 'border-neutral-200 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900/60'
+                            ? 'text-highlighted'
+                            : 'text-muted hover:text-highlighted'
                         "
                         @click="selectViewMode(item.value)"
                       >
@@ -513,14 +523,18 @@ const {
                           class="mt-0.5 size-5 shrink-0"
                         />
                         <span class="min-w-0">
-                          <span class="block text-base font-medium">{{
+                          <span class="block text-sm font-medium">{{
                             item.label
                           }}</span>
-                          <span
-                            class="mt-1 line-clamp-2 block text-xs leading-5 text-neutral-500 dark:text-neutral-400"
-                            >{{ item.description }}</span
-                          >
+                          <span class="block text-xs text-muted">{{
+                            item.description
+                          }}</span>
                         </span>
+                        <Icon
+                          v-if="viewMode === item.value"
+                          class="ml-auto size-5 shrink-0"
+                          name="lucide:check"
+                        />
                       </button>
                     </div>
                   </section>
@@ -602,7 +616,7 @@ const {
       </div>
 
       <nav
-        class="scrollbar-hidden mt-3 flex gap-6 overflow-x-auto border-t border-neutral-200/70 pt-3 font-sans text-sm text-neutral-500 lg:hidden dark:border-neutral-800/70 dark:text-neutral-400"
+        class="gallery-nav scrollbar-hidden flex items-center justify-center gap-7 overflow-x-auto font-sans text-[14px] text-neutral-500 lg:hidden dark:text-neutral-400"
         aria-label="Primary navigation"
       >
         <NuxtLink
@@ -618,3 +632,47 @@ const {
     </div>
   </header>
 </template>
+
+<style scoped>
+.gallery-header {
+  box-shadow: 0 1px 0 color-mix(in srgb, currentColor 7%, transparent);
+}
+.gallery-nav a {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 2.6rem;
+}
+.gallery-nav a[aria-current='page']::after {
+  position: absolute;
+  bottom: 0.15rem;
+  width: 1.2rem;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  content: '';
+}
+.gallery-layout :deep(button[aria-pressed='true']) {
+  color: var(--ui-text-highlighted);
+  background: var(--ui-bg);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
+}
+@media (min-width: 1024px) {
+  .gallery-tools :deep(button) {
+    min-height: 2rem;
+    min-width: 2rem;
+    justify-content: center;
+  }
+  .gallery-tools :deep(.iconify) {
+    width: 1.1rem;
+    height: 1.1rem;
+  }
+}
+@media (max-width: 639px) {
+  .gallery-tools :deep(button) {
+    justify-content: center;
+    min-width: 2.125rem;
+    min-height: 2.5rem;
+  }
+}
+</style>

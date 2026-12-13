@@ -1,3 +1,5 @@
+import type { Readable } from 'node:stream'
+import { buffer } from 'node:stream/consumers'
 import type { _Object, S3ClientConfig } from '@aws-sdk/client-s3'
 import {
   DeleteObjectCommand,
@@ -9,6 +11,7 @@ import {
 } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import type {
+  StorageAsset,
   StorageObject,
   StorageProvider,
   UploadOptions,
@@ -110,6 +113,12 @@ export class S3StorageProvider implements StorageProvider {
   }
 
   async get(key: string): Promise<Buffer | null> {
+    const asset = await this.openForDelivery(key)
+    if (!asset) return null
+    return Buffer.isBuffer(asset.body) ? asset.body : buffer(asset.body)
+  }
+
+  async openForDelivery(key: string): Promise<StorageAsset | null> {
     try {
       const cmd = new GetObjectCommand({
         Bucket: this.config.bucket,
@@ -122,26 +131,11 @@ export class S3StorageProvider implements StorageProvider {
         return null
       }
 
-      if (resp.Body instanceof Buffer) {
-        return resp.Body
+      return {
+        body: resp.Body as Readable,
+        size: resp.ContentLength,
+        etag: resp.ETag,
       }
-
-      const chunks: Uint8Array[] = []
-      const stream = resp.Body as NodeJS.ReadableStream
-
-      return new Promise<Buffer>((resolve, reject) => {
-        stream.on('data', (chunk: Uint8Array) => {
-          chunks.push(chunk)
-        })
-
-        stream.on('end', () => {
-          resolve(Buffer.concat(chunks))
-        })
-
-        stream.on('error', (err) => {
-          reject(err)
-        })
-      })
     } catch (error) {
       if (
         (error as any).$metadata?.httpStatusCode === 404 ||

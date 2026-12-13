@@ -15,8 +15,7 @@ interface FilterStats {
   ratings: Map<number, number>
 }
 
-// 全局筛选状态管理
-const globalFilters = ref<FilterOptions>({
+const emptyFilters = (): FilterOptions => ({
   tags: [],
   cameras: [],
   lenses: [],
@@ -29,8 +28,12 @@ export function usePhotoFilters() {
   const { photos } = usePhotos()
   const { sortedPhotos } = usePhotoSort()
 
-  // 使用全局筛选状态
-  const activeFilters = globalFilters
+  const { path } = useRoute()
+  const scope = path.startsWith('/dashboard/') ? path : 'gallery'
+  const activeFilters = useState<FilterOptions>(
+    'photoFilters:' + scope,
+    emptyFilters,
+  )
 
   // 计算可用的筛选选项及其数量
   const filterStats = computed((): FilterStats => {
@@ -125,6 +128,7 @@ export function usePhotoFilters() {
       if (activeFilters.value.search) {
         const searchTerm = activeFilters.value.search.toLowerCase()
         const searchableFields = [
+          photo.id,
           photo.tags?.join(' ') || '',
           photo.exif?.Make || '',
           photo.exif?.Model || '',
@@ -212,14 +216,7 @@ export function usePhotoFilters() {
 
   // 清除所有筛选
   const clearAllFilters = () => {
-    activeFilters.value = {
-      tags: [],
-      cameras: [],
-      lenses: [],
-      cities: [],
-      ratings: 0,
-      search: '',
-    }
+    activeFilters.value = emptyFilters()
   }
 
   // 清除指定类型的筛选

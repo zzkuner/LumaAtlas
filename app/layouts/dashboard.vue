@@ -20,6 +20,7 @@ const overviewNav = computed<NavigationMenuItem[]>(() => [
     label: $t('title.dashboard'),
     icon: 'lucide:layout-dashboard',
     to: '/dashboard',
+    exact: true,
   },
 ])
 
@@ -104,7 +105,22 @@ const settingsNav = computed<NavigationMenuItem[]>(() => [
   },
 ])
 
+const showSettings = ref(false)
+const mobileTabs = [
+  { label: '概览', icon: 'lucide:layout-dashboard', to: '/dashboard' },
+  { label: '照片', icon: 'lucide:image', to: '/dashboard/photos' },
+  { label: '相册', icon: 'lucide:images', to: '/dashboard/albums' },
+  { label: '任务', icon: 'lucide:list-checks', to: '/dashboard/queue' },
+]
+function isCurrent(to: string) {
+  return (
+    route.path === to ||
+    (to !== '/dashboard' && route.path.startsWith(to + '/'))
+  )
+}
+
 useHead({
+  bodyAttrs: { class: 'dashboard-mode' },
   title: $t('title.dashboard'),
   titleTemplate: (title) => `${title ? `${title} | ` : ''}${appTitle.value}`,
 })
@@ -179,18 +195,19 @@ const userMenuItems = computed(() => [
   </div>
   <UDashboardGroup
     v-else
-    class="lumaatlas-dashboard min-w-0 overflow-hidden bg-neutral-50 dark:bg-neutral-950"
+    unit="rem"
+    class="lumaatlas-dashboard min-w-0 overflow-hidden"
   >
     <UDashboardSidebar
-      id="cframe-dashboard-sidebar"
+      id="luma-workspace-sidebar"
       resizable
       collapsible
       mode="drawer"
-      :min-size="8"
-      :max-size="12"
-      class="bg-white dark:bg-neutral-950"
+      :min-size="13"
+      :max-size="19"
+      class="dashboard-rail bg-white dark:bg-neutral-950"
       :ui="{
-        header: 'h-16 border-b border-neutral-200 dark:border-neutral-800',
+        header: 'h-15 border-b border-neutral-200 dark:border-neutral-800',
         body: 'py-4',
         footer: 'border-t border-neutral-200 dark:border-neutral-800',
       }"
@@ -207,7 +224,7 @@ const userMenuItems = computed(() => [
       <template #header="{ collapsed }">
         <div
           v-if="!collapsed"
-          class="flex items-center gap-2"
+          class="flex min-w-0 items-center gap-2.5"
         >
           <img
             v-if="appLogo"
@@ -217,11 +234,11 @@ const userMenuItems = computed(() => [
           />
           <span
             v-else
-            class="flex size-8 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-neutral-800 dark:bg-neutral-900 dark:text-neutral-200"
+            class="flex size-8 shrink-0 items-center justify-center text-highlighted"
           >
             <Icon
               name="lucide:aperture"
-              class="size-4"
+              class="size-6"
             />
           </span>
           <div class="flex flex-col overflow-hidden">
@@ -231,7 +248,6 @@ const userMenuItems = computed(() => [
             >
               {{ appTitle }}
             </NuxtLink>
-            <span class="text-xs text-neutral-500">管理后台</span>
           </div>
         </div>
         <img
@@ -242,11 +258,11 @@ const userMenuItems = computed(() => [
         />
         <span
           v-else
-          class="mx-auto flex size-8 items-center justify-center rounded-full bg-neutral-100 text-neutral-800 dark:bg-neutral-900 dark:text-neutral-200"
+          class="mx-auto flex size-8 items-center justify-center text-highlighted"
         >
           <Icon
             name="lucide:aperture"
-            class="size-4"
+            class="size-6"
           />
         </span>
       </template>
@@ -308,6 +324,7 @@ const userMenuItems = computed(() => [
             />
             <UNavigationMenu
               :collapsed="collapsed"
+              :key="String(route.path.startsWith('/dashboard/settings'))"
               :items="settingsNav"
               orientation="vertical"
             />
@@ -338,49 +355,161 @@ const userMenuItems = computed(() => [
       </template>
     </UDashboardSidebar>
 
-    <NuxtPage />
+    <div class="dashboard-workspace flex min-h-0 min-w-0 flex-1 flex-col">
+      <slot />
+      <nav
+        class="dashboard-dock grid shrink-0 grid-cols-5 border-t border-default bg-default lg:hidden"
+        aria-label="后台快捷导航"
+      >
+        <NuxtLink
+          v-for="tab in mobileTabs"
+          :key="tab.to"
+          :to="tab.to"
+          class="flex min-h-14 flex-col items-center justify-center gap-1 rounded-md text-[12px] font-medium"
+          :class="isCurrent(tab.to) ? 'text-primary' : 'text-muted'"
+          :aria-current="isCurrent(tab.to) ? 'page' : undefined"
+        >
+          <UIcon
+            :name="tab.icon"
+            class="size-5"
+          />
+          {{ tab.label }}
+        </NuxtLink>
+        <UDrawer
+          v-model:open="showSettings"
+          title="站点设置"
+        >
+          <button
+            type="button"
+            class="flex min-h-14 flex-col items-center justify-center gap-1 text-[12px] font-medium"
+            :class="
+              route.path.startsWith('/dashboard/settings/')
+                ? 'text-primary'
+                : 'text-muted'
+            "
+          >
+            <UIcon
+              name="lucide:settings-2"
+              class="size-5"
+            />
+            设置
+          </button>
+          <template #body>
+            <div class="divide-y divide-default pb-2">
+              <NuxtLink
+                v-for="item in settingsNav[0]?.children"
+                :key="item.label"
+                :to="item.to"
+                class="flex min-h-12 items-center gap-3 text-sm"
+                active-class="text-primary"
+                @click="showSettings = false"
+              >
+                <UIcon
+                  v-if="item.icon"
+                  :name="item.icon"
+                  class="size-5"
+                />
+                {{ item.label }}
+                <UIcon
+                  name="lucide:chevron-right"
+                  class="ml-auto size-4 text-dimmed"
+                />
+              </NuxtLink>
+            </div>
+          </template>
+        </UDrawer>
+      </nav>
+    </div>
   </UDashboardGroup>
 </template>
 
 <style>
-.lumaatlas-dashboard [data-slot='header'] {
+body.dashboard-mode {
+  --ui-primary: #116858;
+  --ui-color-primary-500: #138473;
+  --ui-color-primary-600: #116858;
+  --ui-color-primary-700: #11594e;
+  --ui-header-height: 3.75rem;
+}
+.dark body.dashboard-mode {
+  --ui-primary: #69d7bb;
+}
+.lumaatlas-dashboard {
+  background: #f5f7f6;
+  font-family: var(--font-sans);
+}
+.dark .lumaatlas-dashboard {
+  background: #111514;
+}
+.dashboard-rail nav [data-slot='link'] {
+  min-height: 2.4rem;
+  gap: 0.65rem;
+  font-size: 0.9rem;
+}
+.dashboard-rail nav [data-slot='link'][aria-current='page']::before {
+  background-color: color-mix(in srgb, var(--ui-primary) 9%, transparent);
+}
+.dashboard-rail nav [data-slot='link'][aria-current='page'] {
+  color: var(--ui-primary);
+  font-weight: 600;
+}
+.dashboard-rail nav [data-slot='linkLeadingIcon'] {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+.dashboard-rail
+  nav
+  :is(a, button):not([aria-current='page'])
+  > [data-slot='linkLeadingIcon'] {
+  color: var(--ui-text-muted);
+}
+.dashboard-workspace > [data-slot='root'] {
+  min-height: 0;
   min-width: 0;
-  flex-shrink: 0;
 }
-
-.lumaatlas-dashboard [data-slot='body'] {
+.dashboard-workspace > [data-slot='root'] > [data-slot='body'] {
   min-width: 0;
-  max-width: 100%;
-  scrollbar-gutter: stable;
+  overscroll-behavior-y: contain;
 }
-
-.lumaatlas-dashboard [data-slot='base'] {
+.dashboard-workspace :is(pre, code) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.dashboard-dock {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+@media (max-width: 1023px) {
+  .dashboard-mode ol[data-slot='viewport'] {
+    bottom: calc(4.25rem + env(safe-area-inset-bottom));
+  }
+  .dashboard-mode:has(#site-settings) ol[data-slot='viewport'] {
+    bottom: calc(8rem + env(safe-area-inset-bottom));
+  }
+}
+.dashboard-dock [aria-current='page'] {
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--ui-primary) 8%, transparent),
+    transparent
+  );
+}
+.dashboard-mode [data-slot='footer'] {
   min-width: 0;
-  max-width: 100%;
-  letter-spacing: 0;
 }
-
-.lumaatlas-dashboard pre,
-.lumaatlas-dashboard code {
-  max-width: 100%;
-}
-
 @media (max-width: 639px) {
-  .lumaatlas-dashboard [data-slot='body'] {
-    overflow-x: hidden;
-    padding-inline: 0.75rem;
+  .dashboard-workspace > [data-slot='root'] > [data-slot='body'] {
+    padding: 0.875rem;
+    gap: 0.875rem;
   }
-
-  .lumaatlas-dashboard [data-slot='header'] {
-    overflow: hidden;
+  .dashboard-mode {
+    --ui-header-height: 3.375rem;
   }
-
-  .lumaatlas-dashboard [data-slot='header'] h1,
-  .lumaatlas-dashboard [data-slot='header'] h2 {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .dashboard-mode [role='dialog'] [data-slot='footer'] {
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+    flex-wrap: wrap;
+  }
+  .dashboard-workspace [data-slot='right'] {
+    gap: 0.25rem;
   }
 }
 </style>

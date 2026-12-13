@@ -1,6 +1,9 @@
 import { and, asc, eq } from 'drizzle-orm'
 import z from 'zod'
-import { publicPhotoColumns } from '~~/server/utils/publicPhotoColumns'
+import {
+  photoDeliveryColumns,
+  presentPhoto,
+} from '~~/server/utils/publicPhotoColumns'
 
 export default eventHandler(async (event) => {
   const { albumId } = await getValidatedRouterParams(
@@ -43,7 +46,7 @@ export default eventHandler(async (event) => {
 
   // 获取相册中的照片
   const photoQuery = db
-    .select(publicPhotoColumns)
+    .select(photoDeliveryColumns)
     .from(tables.photos)
     .innerJoin(
       tables.albumPhotos,
@@ -76,6 +79,6 @@ export default eventHandler(async (event) => {
 
   return {
     ...album,
-    photos,
+    photos: photos.map((row) => presentPhoto(event, row)),
   }
 })

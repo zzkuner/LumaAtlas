@@ -25,8 +25,8 @@ interface AlbumFormState {
 
 const albums = ref<AlbumItem[]>([])
 const isLoadingAlbums = ref(false)
-const allPhotos = ref<Photo[]>([])
-const isLoadingPhotos = ref(false)
+const { photos: allPhotos, getPhotoById } = usePhotos()
+const compact = useMediaQuery('(max-width: 1023px)', { ssrWidth: 375 })
 
 const isAlbumSlideoverOpen = ref(false)
 const isDeleteConfirmOpen = ref(false)
@@ -98,21 +98,13 @@ const loadAlbums = async () => {
   isLoadingAlbums.value = true
   try {
     const response = await $fetch('/api/albums')
-    albums.value = (response as any[]).map((album) => ({
+    albums.value = response.map((album) => ({
       ...album,
-      photoCount: album.photoIds?.length || 0,
+      photoCount: album.photoIds.length,
+      createdAt: new Date(album.createdAt),
+      updatedAt: new Date(album.updatedAt),
+      coverPhoto: album.coverPhoto ? getPhotoById(album.coverPhoto.id) : null,
     }))
-
-    for (const album of albums.value) {
-      if (album.coverPhotoId && allPhotos.value.length > 0) {
-        const coverPhoto = allPhotos.value.find(
-          (p) => p.id === album.coverPhotoId,
-        )
-        if (coverPhoto) {
-          album.coverPhoto = coverPhoto
-        }
-      }
-    }
   } catch (error) {
     console.error('Failed to load albums:', error)
     useToast().add({
@@ -124,16 +116,19 @@ const loadAlbums = async () => {
   }
 }
 
-const loadPhotos = async () => {
-  isLoadingPhotos.value = true
-  try {
-    const { photos } = usePhotos()
-    allPhotos.value = photos.value
-  } catch (error) {
-    console.error('Failed to load photos:', error)
-  } finally {
-    isLoadingPhotos.value = false
-  }
+const initialDraft = ref('')
+const albumDraft = computed(() =>
+  JSON.stringify([formData, selectedPhotoIds.value, coverPhotoId.value]),
+)
+const hasAlbumChanges = computed(
+  () => isAlbumSlideoverOpen.value && albumDraft.value !== initialDraft.value,
+)
+useUnsavedChangesGuard(hasAlbumChanges)
+
+function dismissAlbum() {
+  if (isSubmittingForm.value) return
+  if (hasAlbumChanges.value && !window.confirm('放弃本次相册修改？')) return
+  isAlbumSlideoverOpen.value = false
 }
 
 const openCreateSlideover = () => {
@@ -144,27 +139,20 @@ const openCreateSlideover = () => {
   selectedPhotoIds.value = []
   coverPhotoId.value = ''
   formRef.value?.clear()
+  initialDraft.value = albumDraft.value
   isAlbumSlideoverOpen.value = true
 }
 
-const openEditSlideover = async (album: AlbumItem) => {
+const openEditSlideover = (album: AlbumItem) => {
   currentAlbum.value = album
-  try {
-    const albumDetail = (await $fetch(`/api/albums/${album.id}`)) as any
-    formData.title = album.title
-    formData.description = album.description || ''
-    formData.visibility =
-      album.visibility || (album.isHidden ? 'private' : 'public')
-    selectedPhotoIds.value = (albumDetail.photos || []).map((p: Photo) => p.id)
-    coverPhotoId.value = album.coverPhotoId || ''
-    formRef.value?.clear()
-  } catch (error) {
-    console.error('Failed to load album details:', error)
-    useToast().add({
-      title: $t('dashboard.albums.messages.loadDetailError'),
-      color: 'error',
-    })
-  }
+  formData.title = album.title
+  formData.description = album.description || ''
+  formData.visibility =
+    album.visibility || (album.isHidden ? 'private' : 'public')
+  selectedPhotoIds.value = [...(album.photoIds ?? [])]
+  coverPhotoId.value = album.coverPhotoId || ''
+  formRef.value?.clear()
+  initialDraft.value = albumDraft.value
   isAlbumSlideoverOpen.value = true
 }
 
@@ -174,6 +162,7 @@ const openDeleteConfirm = (album: AlbumItem) => {
 }
 
 const onFormSubmit = async (event: FormSubmitEvent<AlbumFormState>) => {
+  if (isSubmittingForm.value) return
   isSubmittingForm.value = true
   try {
     const resolvedCoverPhotoId =
@@ -231,8 +220,10 @@ const onFormSubmit = async (event: FormSubmitEvent<AlbumFormState>) => {
   }
 }
 
+const deletingAlbum = ref(false)
 const deleteAlbum = async () => {
-  if (!currentAlbum.value) return
+  if (!currentAlbum.value || deletingAlbum.value) return
+  deletingAlbum.value = true
 
   try {
     await $fetch(`/api/albums/${currentAlbum.value.id}`, {
@@ -252,6 +243,8 @@ const deleteAlbum = async () => {
       title: $t('dashboard.albums.messages.deleteError'),
       color: 'error',
     })
+  } finally {
+    deletingAlbum.value = false
   }
 }
 
@@ -392,9 +385,41 @@ const selectedPhotosOverflowCount = computed(() => {
   )
 })
 
-onMounted(async () => {
-  await Promise.all([loadPhotos(), loadAlbums()])
-})
+onMounted(loadAlbums)
+
+const albumActions = (album: AlbumItem) => [
+  [
+    {
+      label: '编辑相册',
+      icon: 'lucide:pencil',
+      onSelect: () => openEditSlideover(album),
+    },
+    {
+      label: '上传到此相册',
+      icon: 'lucide:image-plus',
+      to: '/dashboard/photos?upload=1&album=' + album.id,
+    },
+    {
+      label: '查看相册',
+      icon: 'lucide:external-link',
+      to: '/albums/' + album.id,
+      target: '_blank',
+    },
+    {
+      label: '分享管理',
+      icon: 'lucide:share-2',
+      to: '/dashboard/albums/' + album.id + '/share',
+    },
+  ],
+  [
+    {
+      label: '删除相册',
+      icon: 'lucide:trash-2',
+      color: 'error' as const,
+      onSelect: () => openDeleteConfirm(album),
+    },
+  ],
+]
 
 const dayjs = useDayjs()
 
@@ -455,26 +480,85 @@ const columns: any[] = [
       <UDashboardNavbar :title="$t('title.albums')">
         <template #right>
           <UButton
-            icon="tabler:plus"
-            variant="soft"
+            icon="lucide:plus"
+            variant="solid"
             :aria-label="$t('dashboard.albums.createButton')"
             @click="openCreateSlideover"
           >
-            <span class="hidden sm:inline">{{
-              $t('dashboard.albums.createButton')
-            }}</span>
+            {{ $t('dashboard.albums.createButton') }}
           </UButton>
         </template>
       </UDashboardNavbar>
     </template>
 
     <template #body>
-      <div class="flex min-w-0 flex-col gap-6">
+      <div class="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-6">
         <div
           v-if="albums.length > 0"
           class="bg-white dark:bg-neutral-900 rounded-lg border border-gray-200 dark:border-neutral-800"
         >
+          <ul
+            v-if="compact"
+            class="divide-y divide-default"
+          >
+            <li
+              v-for="album in albums"
+              :key="album.id"
+              class="flex items-center gap-2 p-3"
+            >
+              <button
+                type="button"
+                class="flex flex-1 min-w-0 items-center gap-3 text-left"
+                :aria-label="'编辑相册 ' + album.title"
+                @click="openEditSlideover(album)"
+              >
+                <span
+                  class="grid aspect-[4/3] w-20 shrink-0 place-items-center overflow-hidden rounded-md bg-muted"
+                >
+                  <img
+                    v-if="album.coverPhoto?.thumbnailUrl"
+                    :src="album.coverPhoto.thumbnailUrl"
+                    loading="lazy"
+                    alt=""
+                    class="size-full object-cover"
+                  />
+                  <UIcon
+                    v-else
+                    name="lucide:images"
+                    class="size-5 text-muted"
+                  />
+                </span>
+                <span class="min-w-0">
+                  <span
+                    class="block truncate text-sm font-semibold text-highlighted"
+                    >{{ album.title }}</span
+                  >
+                  <span class="mt-1 block text-xs text-muted"
+                    >{{ album.photoCount }} 张 ·
+                    {{
+                      visibilityOptions.find(
+                        (option) => option.value === album.visibility,
+                      )?.label
+                    }}</span
+                  >
+                </span>
+              </button>
+              <UDropdownMenu
+                :items="albumActions(album)"
+                :content="{ align: 'end' }"
+              >
+                <UButton
+                  icon="lucide:ellipsis"
+                  color="neutral"
+                  variant="ghost"
+                  class="size-10 justify-center"
+                  :aria-label="'相册操作 ' + album.title"
+                />
+              </UDropdownMenu>
+            </li>
+          </ul>
           <UTable
+            v-else
             :data="albums"
             :columns="columns"
           >
@@ -554,6 +638,16 @@ const columns: any[] = [
 
             <template #actions-cell="{ row }">
               <div class="flex gap-1">
+                <UTooltip text="上传到此相册">
+                  <UButton
+                    :to="'/dashboard/photos?upload=1&album=' + row.original.id"
+                    icon="lucide:image-plus"
+                    aria-label="上传到此相册"
+                    color="neutral"
+                    variant="ghost"
+                    size="xs"
+                  />
+                </UTooltip>
                 <UTooltip :text="$t('dashboard.albums.share.action')">
                   <UButton
                     :to="`/dashboard/albums/${(row.original as unknown as AlbumItem).id}/share`"
@@ -620,7 +714,8 @@ const columns: any[] = [
         </div>
 
         <USlideover
-          v-model:open="isAlbumSlideoverOpen"
+          :open="isAlbumSlideoverOpen"
+          @update:open="!$event && dismissAlbum()"
           :title="slideoverTitle"
           :description="slideoverDescription"
           :ui="{ footer: 'justify-end', body: 'p-0 sm:p-0 space-y-4' }"
@@ -667,7 +762,7 @@ const columns: any[] = [
             </div>
             <button
               v-else
-              class="w-full h-48 bg-gray-100 dark:bg-neutral-800 flex flex-col items-center justify-center text-gray-500 hover:text-gray-600 dark:hover:text-gray-400 hover:bg-gray-200 dark:hover:bg-neutral-700 transition-colors cursor-pointer"
+              class="w-full h-32 sm:h-48 bg-gray-100 dark:bg-neutral-800 flex flex-col items-center justify-center text-gray-500 hover:text-gray-600 dark:hover:text-gray-400 hover:bg-gray-200 dark:hover:bg-neutral-700 transition-colors cursor-pointer"
               @click="openPhotoSelector"
             >
               <Icon
@@ -716,7 +811,7 @@ const columns: any[] = [
                 <UFormField
                   :label="$t('dashboard.albums.visibility.label')"
                   name="visibility"
-                  :hint="$t('dashboard.albums.visibility.hint')"
+                  :help="$t('dashboard.albums.visibility.hint')"
                 >
                   <USelect
                     v-model="formData.visibility"
@@ -851,7 +946,7 @@ const columns: any[] = [
           }"
         >
           <template #content>
-            <div class="flex h-[88vh] max-h-[88vh] flex-col">
+            <div class="flex h-[88dvh] max-h-[88dvh] flex-col">
               <div
                 class="shrink-0 border-b border-gray-200 bg-white/80 p-4 backdrop-blur-sm dark:border-neutral-700 dark:bg-neutral-900/80 sm:p-5"
               >
@@ -1146,7 +1241,7 @@ const columns: any[] = [
                         color="warning"
                         variant="solid"
                         icon="tabler:star"
-                        class="absolute right-1.5 top-1.5 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100"
+                        class="absolute right-1.5 top-1.5 opacity-100 transition lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100"
                         @click.stop="setDraftCoverPhoto(photo.id)"
                       />
 
@@ -1257,6 +1352,7 @@ const columns: any[] = [
                 <UButton
                   color="error"
                   icon="tabler:trash"
+                  :loading="deletingAlbum"
                   @click="deleteAlbum"
                 >
                   {{ $t('dashboard.albums.delete.confirm') }}

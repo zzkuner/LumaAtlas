@@ -1,6 +1,5 @@
 <script lang="ts" setup>
-import { UBadge, UButton, UChip } from '#components'
-import type { TableColumn } from '@nuxt/ui'
+import R2Delivery from '~/components/dashboard/R2Delivery.vue'
 import {
   s3StorageConfigSchema,
   r2StorageConfigSchema,
@@ -25,6 +24,7 @@ const { data: storageHealth, refresh: refreshStorageHealth } = await useFetch<{
   status: 'healthy' | 'degraded' | 'unavailable'
   provider: string | null
   latencyMs: number | null
+  previewKey?: string | null
   checkedAt: string
   message: string
 }>('/api/system/storage/health')
@@ -75,6 +75,9 @@ const PROVIDER_LABEL = {
 
 const isActiveProvider = (provider: SettingStorageProvider) =>
   currentStorageProvider.value?.value === provider.id
+const activeProvider = computed(() =>
+  availableStorage.value?.find(isActiveProvider),
+)
 
 type MigrationStage = 'copying' | 'copied' | 'verifying' | 'complete' | 'failed'
 interface MigrationStatus {
@@ -211,76 +214,20 @@ const getProviderDisplayName = (provider: SettingStorageProvider) => {
   return provider.name
 }
 
-const availableStorageColumns: TableColumn<SettingStorageProvider>[] = [
-  {
-    accessorKey: 'status',
-    header: '',
-    meta: {
-      class: {
-        th: 'w-10',
-      },
-    },
-    cell: (cell) => {
-      const isActive =
-        currentStorageProvider.value?.value === cell.row.original.id
-      return h(UChip, {
-        size: 'md',
-        inset: true,
-        standalone: true,
-        color: isActive ? 'success' : undefined,
-        ui: {
-          base: !isActive ? 'bg-neutral-200 dark:bg-neutral-700' : '',
-        },
-      })
-    },
-  },
-  {
-    accessorKey: 'name',
-    header: '存储名称',
-    cell: (cell) =>
-      h('div', { class: 'flex items-center gap-2' }, [
-        h('span', getProviderDisplayName(cell.row.original)),
-        ...(isActiveProvider(cell.row.original)
-          ? [
-              h(
-                UBadge,
-                { color: 'success', variant: 'soft', size: 'sm' },
-                { default: () => '当前使用' },
-              ),
-            ]
-          : []),
-      ]),
-  },
-  {
-    accessorKey: 'provider',
-    header: '存储类型',
-    cell: (cell) =>
-      PROVIDER_LABEL[cell.row.original.provider] || cell.row.original.provider,
-  },
-  {
-    accessorKey: 'actions',
-    header: '操作',
-    cell: (cell) => {
-      return h('div', { class: 'flex items-center gap-2' }, [
-        h(
-          UButton,
-          {
-            size: 'sm',
-            variant: 'soft',
-            color: 'error',
-            icon: 'tabler:trash',
-            disabled:
-              currentStorageProvider.value?.value === cell.row.original.id,
-            onClick: () => {
-              pendingDeleteStorage.value = cell.row.original
-            },
-          },
-          { default: () => '删除' },
-        ),
-      ])
-    },
-  },
-]
+const isMigrationLocked = computed(
+  () => migrationBusy.value || migrationStatus.value?.stage === 'copied',
+)
+const savingDefault = ref(false)
+const canRemove = (provider: SettingStorageProvider) =>
+  currentStorageProvider.value != null &&
+  !isActiveProvider(provider) &&
+  !deletingStorage.value &&
+  !savingDefault.value &&
+  !(isMigrationLocked.value && provider.id === migrationTargetId.value) &&
+  !(
+    isMigrationLocked.value &&
+    provider.id === migrationStatus.value?.targetProviderId
+  )
 
 const storageSettingsState = reactive<{
   storageConfigId?: number
@@ -305,6 +252,13 @@ const resetStorageDefault = () => {
 }
 
 const handleStorageSettingsSubmit = async (close?: () => void) => {
+  if (
+    savingDefault.value ||
+    isMigrationLocked.value ||
+    !isStorageDefaultDirty.value
+  )
+    return
+  savingDefault.value = true
   try {
     const savedProvider = await $fetch<{
       namespace: string
@@ -317,7 +271,11 @@ const handleStorageSettingsSubmit = async (close?: () => void) => {
       },
     })
     currentStorageProvider.value = savedProvider
+    migrationTargetId.value = availableStorage.value?.find(
+      (item) => !isActiveProvider(item),
+    )?.id
     close?.()
+    await refreshStorageHealth()
     toast.add({
       title: '设置已保存',
       color: 'success',
@@ -328,6 +286,8 @@ const handleStorageSettingsSubmit = async (close?: () => void) => {
       description: (error as Error).message,
       color: 'error',
     })
+  } finally {
+    savingDefault.value = false
   }
 }
 
@@ -547,6 +507,7 @@ const storageFieldsConfig = computed<Record<string, any>>(() => {
             '留空时由本站代理读取私有桶；填写已绑定 R2 桶的 HTTPS 自定义域名可加速访问。',
           placeholder: 'https://images.example.com',
         },
+        deliveryMode: { hidden: true },
       }
     case 's3':
     default:
@@ -628,7 +589,8 @@ const onStorageConfigSubmit = async (
 }
 
 const onStorageDelete = async () => {
-  if (!pendingDeleteStorage.value) return
+  if (!pendingDeleteStorage.value || !canRemove(pendingDeleteStorage.value))
+    return
   const storageId = pendingDeleteStorage.value.id
   deletingStorage.value = true
   try {
@@ -639,6 +601,13 @@ const onStorageDelete = async () => {
     availableStorage.value = (availableStorage.value ?? []).filter(
       (provider) => provider.id !== storageId,
     )
+    if (storageSettingsState.storageConfigId === storageId)
+      resetStorageDefault()
+    if (migrationTargetId.value === storageId) {
+      migrationTargetId.value = availableStorage.value.find(
+        (item) => !isActiveProvider(item),
+      )?.id
+    }
     toast.add({
       title: '存储方案已删除',
       color: 'success',
@@ -702,27 +671,23 @@ const closeStorageDeleteConfirmation = () => {
             </div>
           </template>
         </UModal>
-        <DashboardPageIntro
-          :title="$t('title.storageSettings')"
-          description="管理照片存储连接。已有照片请先使用迁移工具复制并校验。"
-          icon="lucide:database"
-        />
 
         <section
           class="rounded-md border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950"
         >
           <header
-            class="flex items-center justify-between gap-4 border-b border-neutral-200 px-5 py-4 dark:border-neutral-800"
+            class="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 px-5 py-4 dark:border-neutral-800"
           >
             <div>
               <h3
                 class="text-base font-semibold text-neutral-900 dark:text-neutral-100"
               >
-                存储健康状态
+                {{
+                  activeProvider
+                    ? getProviderDisplayName(activeProvider)
+                    : '当前存储'
+                }}
               </h3>
-              <p class="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-                只读探测当前提供者，并在有照片时检查最新对象是否可访问。
-              </p>
             </div>
             <UButton
               icon="lucide:refresh-cw"
@@ -735,7 +700,7 @@ const closeStorageDeleteConfirmation = () => {
               重新检测
             </UButton>
           </header>
-          <div class="grid gap-4 px-5 py-5 sm:grid-cols-3">
+          <div class="grid grid-cols-2 gap-4 px-4 py-4 sm:grid-cols-3">
             <div>
               <p class="text-xs text-neutral-500">状态</p>
               <UBadge
@@ -743,27 +708,49 @@ const closeStorageDeleteConfirmation = () => {
                 :color="storageHealthColor"
                 variant="soft"
               >
-                {{ storageHealth?.status || 'checking' }}
+                {{
+                  storageHealth
+                    ? {
+                        healthy: '正常',
+                        degraded: '部分异常',
+                        unavailable: '不可用',
+                      }[storageHealth.status]
+                    : '检测中'
+                }}
               </UBadge>
             </div>
             <div>
-              <p class="text-xs text-neutral-500">当前提供者</p>
+              <p class="text-xs text-neutral-500">存储类型</p>
               <p class="mt-2 text-sm font-medium">
-                {{ storageHealth?.provider || '--' }}
+                {{
+                  activeProvider
+                    ? PROVIDER_LABEL[activeProvider.provider]
+                    : '--'
+                }}
               </p>
             </div>
             <div>
-              <p class="text-xs text-neutral-500">响应耗时</p>
+              <p class="text-xs text-neutral-500">存储探测耗时</p>
               <p class="mt-2 text-sm font-medium">
                 {{ storageHealth?.latencyMs ?? '--' }} ms
               </p>
             </div>
             <p
-              class="text-sm leading-6 text-neutral-600 sm:col-span-3 dark:text-neutral-400"
+              v-if="storageHealth?.status !== 'healthy'"
+              class="col-span-full break-words text-sm leading-6 text-neutral-600 dark:text-neutral-400"
             >
               {{ storageHealth?.message || '正在检测存储状态。' }}
             </p>
           </div>
+          <R2Delivery
+            v-if="activeProvider?.config.provider === 'r2'"
+            :key="activeProvider.id"
+            :provider-id="activeProvider.id"
+            :config="activeProvider.config"
+            :preview-key="storageHealth?.previewKey"
+            :locked="isMigrationLocked || savingDefault"
+            @saved="refreshAvailableStorage()"
+          />
         </section>
 
         <section
@@ -837,9 +824,7 @@ const closeStorageDeleteConfirmation = () => {
                 <template #body>
                   <p class="text-sm leading-6">
                     已校验
-                    {{
-                      migrationStatus.processed
-                    }}
+                    {{ migrationStatus.processed }}
                     个文件。切换后网站将从目标存储
                     读取照片，原存储文件仍保留。请先确认已备份数据库与数据目录。
                   </p>
@@ -940,6 +925,7 @@ const closeStorageDeleteConfirmation = () => {
             >
               <USelectMenu
                 v-model="storageSettingsState.storageConfigId"
+                :disabled="savingDefault || isMigrationLocked"
                 :icon="
                   PROVIDER_ICON[
                     availableStorage?.find(
@@ -976,7 +962,9 @@ const closeStorageDeleteConfirmation = () => {
               <UButton
                 color="neutral"
                 variant="outline"
-                :disabled="!isStorageDefaultDirty"
+                :disabled="
+                  !isStorageDefaultDirty || savingDefault || isMigrationLocked
+                "
                 @click="resetStorageDefault"
               >
                 重置
@@ -986,7 +974,9 @@ const closeStorageDeleteConfirmation = () => {
                 :ui="{ footer: 'justify-end' }"
               >
                 <UButton
-                  :disabled="!isStorageDefaultDirty"
+                  :disabled="
+                    !isStorageDefaultDirty || savingDefault || isMigrationLocked
+                  "
                   icon="tabler:device-floppy"
                 >
                   保存设置
@@ -1015,6 +1005,7 @@ const closeStorageDeleteConfirmation = () => {
                     icon="tabler:arrows-exchange"
                     type="submit"
                     form="storageSettingsForm"
+                    :loading="savingDefault"
                     @click="handleStorageSettingsSubmit(close)"
                   />
                 </template>
@@ -1167,10 +1158,46 @@ const closeStorageDeleteConfirmation = () => {
             v-else
             class="px-0 py-0"
           >
-            <UTable
-              :columns="availableStorageColumns"
-              :data="availableStorage"
-            />
+            <ul class="divide-y divide-default">
+              <li
+                v-for="provider in availableStorage"
+                :key="provider.id"
+                class="flex items-center gap-3 px-4 py-3"
+              >
+                <UIcon
+                  :name="PROVIDER_ICON[provider.provider]"
+                  class="size-5 shrink-0 text-muted"
+                />
+                <div class="min-w-0 flex-1">
+                  <div class="break-words text-sm font-medium text-highlighted">
+                    {{ getProviderDisplayName(provider) }}
+                  </div>
+                  <div class="text-xs text-muted">
+                    {{ PROVIDER_LABEL[provider.provider] }}
+                  </div>
+                </div>
+                <UBadge
+                  v-if="isActiveProvider(provider)"
+                  color="success"
+                  variant="soft"
+                  >当前使用</UBadge
+                >
+                <UButton
+                  v-else
+                  color="error"
+                  variant="ghost"
+                  icon="lucide:trash-2"
+                  :aria-label="'删除 ' + getProviderDisplayName(provider)"
+                  title="删除存储方案"
+                  :disabled="!canRemove(provider)"
+                  @click="
+                    () => {
+                      pendingDeleteStorage = provider
+                    }
+                  "
+                />
+              </li>
+            </ul>
           </div>
         </section>
       </div>

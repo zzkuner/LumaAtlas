@@ -8,6 +8,7 @@ import { eq } from 'drizzle-orm'
 import { extractExifData } from '~~/server/services/image/exif'
 import { tables, useDB } from '~~/server/utils/db'
 import { useStorageProvider } from '~~/server/utils/useStorageProvider'
+import { withPhotoDelivery } from '~~/server/services/storage/photo-delivery'
 
 const paramsSchema = z.object({
   photoId: z.string().min(1),
@@ -340,7 +341,7 @@ export default eventHandler(async (event) => {
 
     return {
       success: true,
-      photo: updatedPhoto,
+      photo: updatedPhoto && withPhotoDelivery(event, updatedPhoto),
     }
   } catch (error) {
     if (storageWasReplaced && !databaseWasUpdated) {

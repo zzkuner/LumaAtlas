@@ -1,11 +1,16 @@
 <script lang="ts" setup>
 import type { AttributionControlOptions, StyleSpecification } from 'maplibre-gl'
+import { setWorkerUrl } from 'maplibre-gl'
+import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import { MglMap } from '@indoorequal/vue-maplibre-gl'
 import { twMerge } from 'tailwind-merge'
 import type { MapboxMap, MapInstance, MaplibreMap } from '~~/shared/types/map'
 
 import ChronoFrameLightStyle from '~/assets/mapStyles/chronoframe_light.json'
 import ChronoFrameDarkStyle from '~/assets/mapStyles/chronoframe_dark.json'
+
+// Vite prebundles the map module away from its sibling worker file.
+if (import.meta.client) setWorkerUrl(mapWorkerUrl)
 
 withDefaults(
   defineProps<{
@@ -31,6 +36,7 @@ withDefaults(
 const emit = defineEmits<{
   load: [map: MapInstance]
   zoom: []
+  pick: [point: { lng: number; lat: number }]
   error: []
 }>()
 
@@ -88,6 +94,7 @@ const mapStyle = computed(() => {
         :attribution-control
         @map:load="emit('load', $event.map as MaplibreMap)"
         @map:zoom="emit('zoom')"
+        @map:click="emit('pick', $event.event.lngLat.wrap())"
         @map:error="emit('error')"
       >
         <slot />
@@ -110,6 +117,7 @@ const mapStyle = computed(() => {
         }"
         @load="emit('load', $event as MapboxMap)"
         @zoom="emit('zoom')"
+        @pick="emit('pick', $event)"
         @error="emit('error')"
       >
         <slot />

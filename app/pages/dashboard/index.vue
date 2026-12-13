@@ -11,7 +11,15 @@ useHead({
 })
 
 const dayjs = useDayjs()
-const { photos } = usePhotos()
+const { photos, refresh: refreshPhotos } = usePhotos()
+const recentPhotos = computed(() =>
+  [...photos.value]
+    .sort(
+      (a, b) =>
+        dayjs(b.lastModified).valueOf() - dayjs(a.lastModified).valueOf(),
+    )
+    .slice(0, 6),
+)
 
 const { data: dashboardStats, refresh: refreshStats } =
   await useFetch('/api/system/stats')
@@ -25,11 +33,15 @@ const isLoading = ref(false)
 // 年份选择器相关状态
 const selectedYear = ref<number | 'recent'>('recent')
 
-const refreshData = async () => {
+const refreshData = async (includePhotos = false) => {
   if (isLoading.value) return
   isLoading.value = true
   try {
-    await Promise.all([refreshStats(), refreshQueueSummary()])
+    await Promise.all([
+      refreshStats(),
+      refreshQueueSummary(),
+      includePhotos ? refreshPhotos() : undefined,
+    ])
   } finally {
     isLoading.value = false
   }
@@ -65,18 +77,41 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', refreshWhenVisible)
 })
 
-const systemStatus = computed(() => {
-  if (!dashboardStats.value) return 'unknown'
-
-  const memoryUsage = dashboardStats.value.memory
-    ? (dashboardStats.value.memory.used / dashboardStats.value.memory.total) *
-      100
-    : 0
-
-  if (memoryUsage > 90) return 'critical'
-  if (memoryUsage > 70) return 'warning'
-  return 'healthy'
+const memoryPercent = computed(() => {
+  const memory = dashboardStats.value?.memory
+  return memory?.total ? Math.round((memory.used / memory.total) * 100) : 0
 })
+
+const workerSummary = computed(() => {
+  const stats = dashboardStats.value?.workerPool
+  const finished = (stats?.totalProcessed || 0) + (stats?.totalErrors || 0)
+  return [
+    {
+      label: '活跃进程',
+      value: `${stats?.activeWorkers || 0} / ${stats?.totalWorkers || 0}`,
+    },
+    {
+      label: '成功率',
+      value: finished
+        ? `${Math.round(stats?.averageSuccessRate || 0)}%`
+        : '暂无',
+    },
+    { label: '已处理', value: stats?.totalProcessed || 0 },
+    {
+      label: '失败',
+      value: stats?.totalErrors || 0,
+      warning: Boolean(stats?.totalErrors),
+    },
+  ]
+})
+
+const heatmapContainer = ref<HTMLElement>()
+const scrollCalendar = () => {
+  const el = heatmapContainer.value
+  if (el) el.scrollLeft = selectedYear.value === 'recent' ? el.scrollWidth : 0
+}
+useResizeObserver(heatmapContainer, scrollCalendar)
+watch(selectedYear, scrollCalendar, { flush: 'post' })
 
 // 获取所有有照片的年份
 const availableYears = computed(() => {
@@ -167,7 +202,7 @@ const yearOptions = computed(() => {
                 variant="ghost"
                 :loading="isLoading"
                 :aria-label="$t('dashboard.photos.toolbar.refresh')"
-                @click="refreshData"
+                @click="refreshData(true)"
               />
             </UTooltip>
             <UTooltip :text="$t('ui.action.home.tooltip')">
@@ -183,9 +218,10 @@ const yearOptions = computed(() => {
               icon="lucide:image-plus"
               color="primary"
               variant="solid"
-              to="/dashboard/photos"
+              to="/dashboard/photos?upload=1"
+              aria-label="上传照片"
             >
-              <span class="hidden sm:inline">{{ $t('title.photos') }}</span>
+              <span>上传</span>
             </UButton>
           </div>
         </template>
@@ -193,17 +229,13 @@ const yearOptions = computed(() => {
     </template>
 
     <template #body>
-      <div class="mx-auto flex w-full max-w-7xl flex-col gap-6">
-        <DashboardPageIntro
-          :title="$t('dashboard.overview.title')"
-          description="查看照片、存储与后台任务的当前状态。"
-          icon="lucide:layout-dashboard"
-        />
-
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="mx-auto flex w-full max-w-7xl flex-col gap-5 sm:gap-7">
+        <div
+          class="overview-metrics grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4"
+        >
           <DashboardIndicator
             :title="$t('dashboard.overview.indicator.totalPhotos')"
-            icon="tabler:photo"
+            icon="lucide:images"
             color="blue"
             :value="dashboardStats?.photos?.total || 0"
             clickable
@@ -211,49 +243,237 @@ const yearOptions = computed(() => {
           />
           <DashboardIndicator
             :title="$t('dashboard.overview.indicator.thisMonth')"
-            icon="tabler:photo-plus"
+            icon="lucide:calendar-plus"
             color="green"
             :value="dashboardStats?.photos?.thisMonth || 0"
           />
           <DashboardIndicator
             :title="$t('dashboard.overview.indicator.queueStatus.title')"
-            icon="tabler:loader"
+            icon="lucide:list-checks"
             :color="queueStatusColor"
             :value="queueStatus"
             clickable
-            @click="$router.push('/dashboard/queue')"
+            @click="
+              $router.push(
+                queueSummary?.stats?.failed
+                  ? '/dashboard/queue?status=failed'
+                  : '/dashboard/queue',
+              )
+            "
           />
           <DashboardIndicator
             :title="$t('dashboard.overview.indicator.storageUsage')"
-            icon="tabler:database"
+            icon="lucide:hard-drive"
             color="blue"
+            clickable
+            @click="$router.push('/dashboard/settings/storage')"
             :value="formatBytes(dashboardStats?.storage?.totalSize || 0)"
           />
         </div>
 
-        <!-- 运行信息 -->
-        <UCard
-          variant="outline"
-          class="rounded-md shadow-none"
+        <section
+          v-if="recentPhotos.length"
+          class="space-y-3"
         >
-          <template #header>
-            <h2 class="text-lg font-semibold pb-1.5">
-              {{ $t('dashboard.overview.section.runtimeInfo.title') }}
-            </h2>
-          </template>
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-semibold text-highlighted">最近更新</h2>
+            <UButton
+              to="/dashboard/photos"
+              color="neutral"
+              variant="link"
+              size="sm"
+              trailing-icon="lucide:arrow-right"
+              >全部照片</UButton
+            >
+          </div>
+          <div
+            class="recent-strip grid grid-cols-3 gap-2 sm:gap-3"
+            :style="{ '--recent-count': Math.max(3, recentPhotos.length) }"
+          >
+            <NuxtLink
+              v-for="photo in recentPhotos"
+              :key="photo.id"
+              :to="{ path: '/dashboard/photos', query: { edit: photo.id } }"
+              class="group relative aspect-[4/3] min-w-0 overflow-hidden rounded-md bg-muted sm:max-h-48 focus-visible:outline-primary"
+              :aria-label="'编辑 ' + (photo.title || photo.id)"
+            >
+              <ThumbImage
+                class="size-full transition-transform duration-300 motion-safe:group-hover:scale-105"
+                :src="photo.thumbnailUrl || photo.originalUrl || ''"
+                :sources="photo.thumbnailVariants"
+                :thumbhash="photo.thumbnailHash"
+                sizes="(max-width: 640px) 33vw, 320px"
+                :lazy="false"
+                alt=""
+              />
+              <span
+                class="absolute inset-x-0 bottom-0 hidden items-center justify-between gap-2 bg-linear-to-t from-black/75 to-transparent px-3 pt-8 pb-2 text-xs text-white sm:flex"
+              >
+                <span class="truncate">{{
+                  photo.title ||
+                  (photo.dateTaken &&
+                    dayjs(photo.dateTaken).format('YYYY.MM.DD')) ||
+                  photo.id
+                }}</span>
+                <UIcon
+                  name="lucide:pencil"
+                  class="size-3.5 shrink-0 opacity-75"
+                />
+              </span>
+            </NuxtLink>
+          </div>
+        </section>
+        <div
+          v-else
+          class="flex flex-wrap items-center gap-3 border-y border-default py-4"
+        >
+          <UButton
+            to="/dashboard/photos?upload=1"
+            icon="lucide:upload"
+            >上传照片</UButton
+          >
+          <UButton
+            to="/dashboard/import"
+            variant="ghost"
+            color="neutral"
+            icon="lucide:cloud-download"
+            >从存储导入</UButton
+          >
+        </div>
 
-          <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
+        <div
+          class="grid min-w-0 gap-6 border-t border-default pt-5 xl:grid-cols-[minmax(0,1fr)_18rem] xl:gap-8"
+        >
+          <section class="min-w-0">
+            <div class="mb-5 flex items-center justify-between gap-2">
+              <h2 class="font-semibold text-highlighted">拍摄日历</h2>
+              <USelectMenu
+                v-model="selectedYear"
+                :items="yearOptions"
+                :disabled="yearOptions.length <= 1"
+                :search-input="false"
+                value-key="value"
+                size="sm"
+                variant="outline"
+                class="w-28"
+                aria-label="拍摄年份"
+              />
+            </div>
+            <div
+              class="heatmap-container"
+              ref="heatmapContainer"
+            >
+              <ClientOnly>
+                <CalendarHeatmap
+                  theme="green"
+                  :values="heatmapData"
+                  :start-date="heatmapStartDate"
+                  :end-date="heatmapEndDate"
+                  :round="3"
+                  :tooltip-formatter="
+                    (item: CalendarItem) => {
+                      return $t('common.heatmap.tooltip.data', [
+                        $dayjs(item.date).format('LL'),
+                        item.count || 0,
+                      ])
+                    }
+                  "
+                  :tooltip-no-data-formatter="
+                    (date: Date) =>
+                      $t('common.heatmap.tooltip.noData', [
+                        $dayjs(date).format('LL'),
+                      ])
+                  "
+                  :locale="{
+                    months: [
+                      $t('common.months.jan'),
+                      $t('common.months.feb'),
+                      $t('common.months.mar'),
+                      $t('common.months.apr'),
+                      $t('common.months.may'),
+                      $t('common.months.jun'),
+                      $t('common.months.jul'),
+                      $t('common.months.aug'),
+                      $t('common.months.sep'),
+                      $t('common.months.oct'),
+                      $t('common.months.nov'),
+                      $t('common.months.dec'),
+                    ],
+                    days: [
+                      $t('common.days.sun'),
+                      $t('common.days.mon'),
+                      $t('common.days.tue'),
+                      $t('common.days.wed'),
+                      $t('common.days.thu'),
+                      $t('common.days.fri'),
+                      $t('common.days.sat'),
+                    ],
+                    less: $t('common.heatmap.legend.less'),
+                    more: $t('common.heatmap.legend.more'),
+                  }"
+                  :dark-mode="$colorMode.value === 'dark'"
+                >
+                </CalendarHeatmap>
+                <template #placeholder>
+                  <div class="flex items-center justify-center h-[164.5px]">
+                    <Icon
+                      name="svg-spinners:180-ring-with-bg"
+                      class="size-8 opacity-50"
+                      mode="svg"
+                    />
+                  </div>
+                </template>
+              </ClientOnly>
+            </div>
+          </section>
+          <section class="min-w-0 xl:border-l xl:border-default xl:pl-6">
+            <div class="mb-4 flex items-center justify-between">
+              <h2 class="font-semibold text-highlighted">任务处理</h2>
+              <UButton
+                to="/dashboard/queue"
+                color="neutral"
+                variant="link"
+                size="sm"
+                trailing-icon="lucide:arrow-right"
+                >查看队列</UButton
+              >
+            </div>
+            <dl
+              class="grid grid-cols-2 gap-x-4 gap-y-4 text-sm sm:grid-cols-4 xl:grid-cols-2"
+            >
+              <div
+                v-for="item in workerSummary"
+                :key="item.label"
+              >
+                <dt class="text-xs text-muted">{{ item.label }}</dt>
+                <dd
+                  class="mt-1 font-medium text-highlighted tabular-nums"
+                  :class="{ 'text-error': item.warning }"
+                >
+                  {{ item.value }}
+                </dd>
+              </div>
+            </dl>
+          </section>
+        </div>
+        <section class="border-t border-default pt-5">
+          <h2 class="mb-4 font-semibold text-highlighted">
+            {{ $t('dashboard.overview.section.runtimeInfo.title') }}
+          </h2>
+          <dl
+            class="grid grid-cols-2 gap-4 text-sm lg:grid-cols-[1fr_1fr_1.4fr_2fr]"
+          >
             <div>
-              <p class="text-sm text-neutral-500 dark:text-neutral-400">
+              <dt class="text-xs text-muted">
                 {{ $t('dashboard.overview.section.runtimeInfo.version') }}
-              </p>
-              <p class="text-lg font-bold">v{{ $config.public.VERSION }}</p>
+              </dt>
+              <dd class="mt-1.5">v{{ $config.public.VERSION }}</dd>
             </div>
             <div>
-              <p class="text-sm text-neutral-500 dark:text-neutral-400">
+              <dt class="text-xs text-muted">
                 {{ $t('dashboard.overview.section.runtimeInfo.uptime') }}
-              </p>
-              <p class="text-lg font-bold">
+              </dt>
+              <dd class="mt-1.5">
                 {{
                   dashboardStats?.uptime
                     ? $dayjs
@@ -261,259 +481,80 @@ const yearOptions = computed(() => {
                         .humanize()
                     : '-'
                 }}
-              </p>
+              </dd>
             </div>
-            <div>
-              <p class="text-sm text-neutral-500 dark:text-neutral-400">
+            <div class="min-w-0">
+              <dt class="text-xs text-muted">
                 {{ $t('dashboard.overview.section.runtimeInfo.environment') }}
-              </p>
-              <UBadge
-                :color="
-                  dashboardStats?.runningOn === 'docker' ? 'info' : 'success'
-                "
-                variant="soft"
-              >
+              </dt>
+              <dd class="mt-1.5 break-words">
                 {{
                   $t(
                     `dashboard.overview.section.runtimeInfo.systems.${dashboardStats?.runningOn || 'unknown'}`,
                   )
                 }}
-              </UBadge>
+              </dd>
             </div>
-            <!-- <div>
-          <p class="text-sm text-neutral-500 dark:text-neutral-400">
-            {{ $t('dashboard.overview.section.runtimeInfo.lastUpdate') }}
-          </p>
-          <p class="text-lg font-bold">
-            <ClientOnly>
-              {{ $dayjs().fromNow() }}
-              <template #placeholder>--</template>
-            </ClientOnly>
-          </p>
-        </div> -->
-          </div>
-        </UCard>
-
-        <!-- 详细统计区域 -->
-        <div class="grid grid-cols-1 lg:grid-cols-5 gap-4">
-          <!-- 左侧 -->
-          <div class="lg:col-span-3">
-            <UCard
-              variant="outline"
-              class="rounded-md shadow-none"
+            <div
+              v-if="dashboardStats?.memory"
+              class="min-w-0"
             >
-              <div class="heatmap-container">
-                <ClientOnly>
-                  <CalendarHeatmap
-                    theme="blue"
-                    :values="heatmapData"
-                    :start-date="heatmapStartDate"
-                    :end-date="heatmapEndDate"
-                    :round="3"
-                    :tooltip-formatter="
-                      (item: CalendarItem) => {
-                        return $t('common.heatmap.tooltip.data', [
-                          $dayjs(item.date).format('LL'),
-                          item.count || 0,
-                        ])
-                      }
-                    "
-                    :tooltip-no-data-formatter="
-                      (date: Date) =>
-                        $t('common.heatmap.tooltip.noData', [
-                          $dayjs(date).format('LL'),
-                        ])
-                    "
-                    :locale="{
-                      months: [
-                        $t('common.months.jan'),
-                        $t('common.months.feb'),
-                        $t('common.months.mar'),
-                        $t('common.months.apr'),
-                        $t('common.months.may'),
-                        $t('common.months.jun'),
-                        $t('common.months.jul'),
-                        $t('common.months.aug'),
-                        $t('common.months.sep'),
-                        $t('common.months.oct'),
-                        $t('common.months.nov'),
-                        $t('common.months.dec'),
-                      ],
-                      days: [
-                        $t('common.days.sun'),
-                        $t('common.days.mon'),
-                        $t('common.days.tue'),
-                        $t('common.days.wed'),
-                        $t('common.days.thu'),
-                        $t('common.days.fri'),
-                        $t('common.days.sat'),
-                      ],
-                      less: $t('common.heatmap.legend.less'),
-                      more: $t('common.heatmap.legend.more'),
-                    }"
-                    :dark-mode="$colorMode.value === 'dark'"
-                  >
-                    <template #vch__legend-left>
-                      <USelectMenu
-                        v-model="selectedYear"
-                        :items="yearOptions"
-                        :disabled="yearOptions.length <= 1"
-                        :search-input="false"
-                        value-key="value"
-                        size="xs"
-                        variant="soft"
-                        class="w-24"
-                      />
-                    </template>
-                  </CalendarHeatmap>
-                  <template #placeholder>
-                    <div class="flex items-center justify-center h-[164.5px]">
-                      <Icon
-                        name="svg-spinners:180-ring-with-bg"
-                        class="size-8 opacity-50"
-                        mode="svg"
-                      />
-                    </div>
-                  </template>
-                </ClientOnly>
-              </div>
-            </UCard>
-          </div>
-
-          <!-- 右侧：系统资源监控 -->
-          <div class="lg:col-span-2 w-full space-y-4">
-            <!-- 内存使用 -->
-            <UCard
-              variant="outline"
-              class="rounded-md shadow-none"
-            >
-              <template #header>
-                <h3 class="font-semibold pb-1.5">
-                  {{ $t('dashboard.overview.section.memory.title') }}
-                </h3>
-              </template>
-
-              <div class="space-y-2">
+              <dt class="flex justify-between gap-1 text-xs text-muted">
+                {{ $t('dashboard.overview.section.memory.title')
+                }}<span class="tabular-nums">{{ memoryPercent }}%</span>
+              </dt>
+              <dd class="mt-2 space-y-1.5 text-xs tabular-nums">
                 <UProgress
-                  :model-value="
-                    dashboardStats?.memory
-                      ? Math.round(
-                          (dashboardStats.memory.used /
-                            dashboardStats.memory.total) *
-                            100,
-                        )
-                      : 0
-                  "
+                  :model-value="memoryPercent"
                   :color="
-                    systemStatus === 'healthy'
-                      ? 'success'
-                      : systemStatus === 'warning'
+                    memoryPercent > 90
+                      ? 'error'
+                      : memoryPercent > 70
                         ? 'warning'
-                        : systemStatus === 'critical'
-                          ? 'error'
-                          : 'neutral'
+                        : 'primary'
                   "
-                  class="w-full"
+                  size="xs"
+                  aria-label="内存使用率"
                 />
-                <div class="flex justify-between text-sm">
-                  <div class="text-xs text-neutral-500 dark:text-neutral-400">
-                    {{
-                      dashboardStats?.memory
-                        ? `${Math.round((dashboardStats.memory.used / 1024 / 1024 / 1024) * 100) / 100}GB / ${Math.round((dashboardStats.memory.total / 1024 / 1024 / 1024) * 100) / 100}GB`
-                        : 'memory info not available'
-                    }}
-                  </div>
-                  <span>
-                    {{
-                      dashboardStats?.memory
-                        ? Math.round(
-                            (dashboardStats.memory.used /
-                              dashboardStats.memory.total) *
-                              100,
-                          )
-                        : 0
-                    }}%
-                  </span>
-                </div>
-              </div>
-            </UCard>
-
-            <!-- 队列详情 -->
-            <UCard
-              variant="outline"
-              class="rounded-md shadow-none"
-            >
-              <template #header>
-                <h3 class="font-semibold pb-1.5">
-                  {{ $t('dashboard.overview.section.queue.title') }}
-                </h3>
-              </template>
-
-              <div class="space-y-1">
-                <div class="flex justify-between items-center text-sm">
-                  <span>
-                    {{ $t('dashboard.overview.section.queue.activeWorkers') }}
-                  </span>
-                  <UBadge variant="soft">
-                    {{ dashboardStats?.workerPool?.activeWorkers || 0 }}
-                  </UBadge>
-                </div>
-                <div class="flex justify-between items-center text-sm">
-                  <span>
-                    {{ $t('dashboard.overview.section.queue.totalWorkers') }}
-                  </span>
-                  <UBadge variant="soft">
-                    {{ dashboardStats?.workerPool?.totalWorkers || 0 }}
-                  </UBadge>
-                </div>
-                <div class="flex justify-between items-center text-sm">
-                  <span>
-                    {{ $t('dashboard.overview.section.queue.totalProcessed') }}
-                  </span>
-                  <UBadge variant="soft">
-                    {{ dashboardStats?.workerPool?.totalProcessed || 0 }}
-                  </UBadge>
-                </div>
-                <div class="flex justify-between items-center text-sm">
-                  <span>
-                    {{ $t('dashboard.overview.section.queue.totalFailed') }}
-                  </span>
-                  <UBadge variant="soft">
-                    {{ dashboardStats?.workerPool?.totalErrors || 0 }}
-                  </UBadge>
-                </div>
-                <div class="flex justify-between items-center text-sm">
-                  <span>
-                    {{ $t('dashboard.overview.section.queue.avgSuccessRate') }}
-                  </span>
-                  <UBadge
-                    :color="
-                      (dashboardStats?.workerPool?.averageSuccessRate || 0) > 90
-                        ? 'success'
-                        : (dashboardStats?.workerPool?.averageSuccessRate ||
-                              0) > 70
-                          ? 'warning'
-                          : 'error'
-                    "
-                    variant="soft"
-                  >
-                    {{
-                      Math.round(
-                        dashboardStats?.workerPool?.averageSuccessRate || 0,
-                      )
-                    }}%
-                  </UBadge>
-                </div>
-              </div>
-            </UCard>
-          </div>
-        </div>
+                <span class="block"
+                  >{{ formatBytes(dashboardStats.memory.used) }} /
+                  {{ formatBytes(dashboardStats.memory.total) }}</span
+                >
+              </dd>
+            </div>
+          </dl>
+        </section>
       </div>
     </template>
   </UDashboardPanel>
 </template>
 
 <style>
+@media (min-width: 640px) {
+  .recent-strip {
+    grid-template-columns: repeat(var(--recent-count), minmax(0, 1fr));
+  }
+  .recent-strip > a {
+    width: 100%;
+  }
+}
+@media (min-width: 1024px) {
+  .overview-metrics {
+    gap: 0;
+    border-block: 1px solid var(--ui-border);
+    background: var(--ui-bg);
+  }
+  .overview-metrics > * {
+    border: none;
+    border-radius: 0;
+  }
+  .overview-metrics > * + * {
+    border-left: 1px solid var(--ui-border);
+  }
+  .overview-metrics button:hover {
+    background-color: color-mix(in srgb, var(--ui-primary) 4%, var(--ui-bg));
+  }
+}
 .heatmap-container {
   overflow-x: auto;
   overflow-y: hidden;
@@ -555,7 +596,7 @@ const yearOptions = computed(() => {
 }
 
 .heatmap-container .vch__container {
-  min-width: 720px;
+  min-width: 620px;
 }
 
 .vch__day__label,

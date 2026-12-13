@@ -1,7 +1,9 @@
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
-import { publicPhotoColumns } from '~~/server/utils/publicPhotoColumns'
-import { sanitizePhotoContent } from '~~/shared/utils/photo-content'
+import {
+  photoDeliveryColumns,
+  presentPhoto,
+} from '~~/server/utils/publicPhotoColumns'
 
 export default eventHandler(async (event) => {
   const { photoId } = await getValidatedRouterParams(
@@ -10,7 +12,7 @@ export default eventHandler(async (event) => {
   )
   const session = await getUserSession(event)
   const photo = useDB()
-    .select(publicPhotoColumns)
+    .select(photoDeliveryColumns)
     .from(tables.photos)
     .where(
       and(
@@ -21,5 +23,5 @@ export default eventHandler(async (event) => {
     .get()
   if (!photo)
     throw createError({ statusCode: 404, statusMessage: 'Photo not found' })
-  return sanitizePhotoContent(photo)
+  return presentPhoto(event, photo)
 })

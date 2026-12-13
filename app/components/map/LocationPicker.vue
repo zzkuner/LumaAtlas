@@ -1,7 +1,4 @@
 <script lang="ts" setup>
-import { onBeforeUnmount, ref, watch } from 'vue'
-import type { MapInstance } from '~~/shared/types/map'
-
 const props = withDefaults(
   defineProps<{
     modelValue?: { latitude: number; longitude: number } | null
@@ -20,8 +17,13 @@ const emit = defineEmits<{
   pick: [{ latitude: number; longitude: number }]
 }>()
 
-const mapInstance = ref<MapInstance | null>(null)
-const markerCoordinates = ref<[number, number] | null>(null)
+const markerCoordinates = computed<[number, number] | null>(() =>
+  props.modelValue
+    ? [props.modelValue.longitude, props.modelValue.latitude]
+    : null,
+)
+const center = ref<[number, number]>(markerCoordinates.value ?? [0, 20])
+const viewZoom = ref(markerCoordinates.value ? props.zoom : 0)
 const { locale } = useI18n()
 const searchQuery = ref('')
 const searchResults = ref<
@@ -35,45 +37,23 @@ const searchResults = ref<
 const isSearching = ref(false)
 const searchError = ref('')
 
-let clickHandler: ((event: any) => void) | null = null
-
-const syncFromProps = (
-  value: { latitude: number; longitude: number } | null,
-) => {
-  if (value) {
-    markerCoordinates.value = [value.longitude, value.latitude]
-    if (mapInstance.value) {
-      const map: any = mapInstance.value
-      map.flyTo?.({
-        center: markerCoordinates.value,
-        zoom: Math.max(props.zoom ?? 4, 4),
-        essential: true,
-      })
-    }
-  } else {
-    markerCoordinates.value = null
-  }
+function pickLocation({ lat, lng }: { lat: number; lng: number }) {
+  if (
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng) ||
+    Math.abs(lat) > 90 ||
+    Math.abs(lng) > 180
+  )
+    return
+  const point = { latitude: lat, longitude: lng }
+  emit('update:modelValue', point)
+  emit('pick', point)
 }
 
-watch(
-  () => props.modelValue,
-  (value) => {
-    syncFromProps(value ?? null)
-  },
-  { immediate: true },
-)
-
-const updateValue = (
-  latitude: number,
-  longitude: number,
-  shouldEmitPick = true,
-) => {
-  markerCoordinates.value = [longitude, latitude]
-  emit('update:modelValue', { latitude, longitude })
-  if (shouldEmitPick) {
-    emit('pick', { latitude, longitude })
-  }
-}
+watch(searchQuery, () => {
+  searchResults.value = []
+  searchError.value = ''
+})
 
 const searchLocation = async () => {
   const query = searchQuery.value.trim()
@@ -95,11 +75,13 @@ const searchLocation = async () => {
         language: locale.value,
       },
     })
+    if (searchQuery.value.trim() !== query) return
     searchResults.value = response.results
     if (response.results.length === 0) {
       searchError.value = '没有找到匹配的地点'
     }
   } catch {
+    if (searchQuery.value.trim() !== query) return
     searchResults.value = []
     searchError.value = '地点搜索暂时不可用，请稍后重试'
   } finally {
@@ -115,64 +97,17 @@ const selectSearchResult = (result: {
   searchQuery.value = result.displayName
   searchResults.value = []
   searchError.value = ''
-  updateValue(result.latitude, result.longitude)
-  const map: any = mapInstance.value
-  map?.flyTo?.({
-    center: [result.longitude, result.latitude],
-    zoom: 14,
-    essential: true,
-  })
+  center.value = [result.longitude, result.latitude]
+  viewZoom.value = 14
+  pickLocation({ lat: result.latitude, lng: result.longitude })
 }
-
-const handleMapClick = (event: any) => {
-  const point =
-    event?.lngLat ||
-    event?.latlng ||
-    (Array.isArray(event) ? { lng: event[0], lat: event[1] } : null)
-  if (!point) {
-    return
-  }
-  const latitude =
-    typeof point.lat === 'number' ? point.lat : (point.latitude ?? point[1])
-  const longitude =
-    typeof point.lng === 'number' ? point.lng : (point.longitude ?? point[0])
-  if (typeof latitude !== 'number' || typeof longitude !== 'number') {
-    return
-  }
-  updateValue(latitude, longitude)
-}
-
-const onMapLoad = (map: MapInstance) => {
-  mapInstance.value = map
-
-  if (markerCoordinates.value) {
-    const anyMap: any = map
-    anyMap.setCenter?.(markerCoordinates.value)
-    anyMap.setZoom?.(Math.max(props.zoom ?? 4, 4))
-  }
-
-  const anyMap: any = map
-  if (typeof anyMap.on === 'function') {
-    clickHandler = (event: any) => handleMapClick(event)
-    anyMap.on('click', clickHandler)
-  }
-}
-
-onBeforeUnmount(() => {
-  if (mapInstance.value && clickHandler) {
-    const anyMap: any = mapInstance.value
-    if (typeof anyMap.off === 'function') {
-      anyMap.off('click', clickHandler)
-    }
-  }
-})
 </script>
 
 <template>
   <div class="w-full">
-    <form
+    <div
+      role="search"
       class="mb-2 flex items-center gap-2"
-      @submit.prevent="searchLocation"
     >
       <UInput
         v-model="searchQuery"
@@ -180,16 +115,19 @@ onBeforeUnmount(() => {
         icon="lucide:search"
         placeholder="搜索城市、景点或地址"
         autocomplete="off"
+        aria-label="搜索拍摄位置"
+        @keydown.enter.stop.prevent="!$event.isComposing && searchLocation()"
       />
       <UButton
-        type="submit"
+        type="button"
+        @click="searchLocation"
         color="neutral"
         icon="lucide:search"
         label="搜索"
         :loading="isSearching"
         :disabled="searchQuery.trim().length < 2"
       />
-    </form>
+    </div>
 
     <div
       v-if="searchResults.length"
@@ -225,13 +163,11 @@ onBeforeUnmount(() => {
       <MapProvider
         class="h-full w-full"
         :map-id="'photo-location-picker'"
-        :center="markerCoordinates ?? undefined"
-        :zoom="
-          markerCoordinates ? Math.max($props.zoom ?? 4, 4) : ($props.zoom ?? 2)
-        "
+        :center="center"
+        :zoom="viewZoom"
         :interactive="true"
         :language="locale"
-        @load="onMapLoad"
+        @pick="pickLocation"
       >
         <MapProviderMarker
           v-if="markerCoordinates"

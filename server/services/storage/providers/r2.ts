@@ -1,11 +1,21 @@
 import type { R2StorageConfig } from '~~/shared/types/storage'
-import type { StorageObject, StorageProvider } from '../interfaces'
+import {
+  r2AssetUrl,
+  r2DirectDomain,
+} from '../../../../shared/utils/r2-delivery'
+import type {
+  StorageAsset,
+  StorageObject,
+  StorageProvider,
+} from '../interfaces'
 import { isSupportedImageKey } from '../image-formats'
+import { ThumbnailCache } from '../thumbnail-cache'
 import { S3StorageProvider } from './s3'
 
 export class R2StorageProvider implements StorageProvider {
   readonly config: R2StorageConfig
   private readonly s3: S3StorageProvider
+  private readonly thumbnails = new ThumbnailCache()
 
   constructor(config: R2StorageConfig, logger?: Logger['storage']) {
     this.config = config
@@ -24,20 +34,30 @@ export class R2StorageProvider implements StorageProvider {
     )
   }
 
-  create(
+  async create(
     key: string,
     data: Buffer,
     contentType?: string,
   ): Promise<StorageObject> {
-    return this.s3.create(key, data, contentType)
+    const object = await this.s3.create(key, data, contentType)
+    this.thumbnails.invalidate(object.key)
+    return object
   }
 
-  delete(key: string): Promise<void> {
-    return this.s3.delete(key)
+  async delete(key: string): Promise<void> {
+    await this.s3.delete(key)
+    this.thumbnails.invalidate(key)
   }
 
   get(key: string): Promise<Buffer | null> {
     return this.s3.get(key)
+  }
+
+  openForDelivery(key: string): Promise<StorageAsset | null> {
+    if (/(?:^|\/)thumbnails\/[^/]+\.webp$/i.test(key)) {
+      return this.thumbnails.read(key, () => this.s3.get(key))
+    }
+    return this.s3.openForDelivery(key)
   }
 
   getFileMeta(key: string): Promise<StorageObject | null> {
@@ -55,10 +75,7 @@ export class R2StorageProvider implements StorageProvider {
   }
 
   getPublicUrl(key: string): string {
-    const path = key.split('/').map(encodeURIComponent).join('/')
-    return this.config.cdnUrl
-      ? `${this.config.cdnUrl.replace(/\/+$/, '')}/${path}`
-      : `/image/${path}`
+    return r2AssetUrl(key, r2DirectDomain(this.config))
   }
 
   probe(): Promise<void> {

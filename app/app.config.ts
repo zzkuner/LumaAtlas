@@ -9,6 +9,13 @@ export default defineAppConfig({
       warning: 'amber',
       danger: 'rose',
     },
+    dashboardNavbar: {
+      slots: {
+        root: 'bg-default gap-2 px-3 sm:px-6',
+        title: 'font-semibold text-base',
+        right: 'gap-1.5',
+      },
+    },
     button: {
       slots: {
         base: 'cursor-pointer',

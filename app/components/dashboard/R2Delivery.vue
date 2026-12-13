@@ -1,0 +1,228 @@
+<script setup lang="ts">
+import { r2DeliverySchema, type R2StorageConfig } from '~~/shared/types/storage'
+import { r2AssetUrl, r2DirectDomain } from '~~/shared/utils/r2-delivery'
+
+const props = defineProps<{
+  providerId: number
+  config: R2StorageConfig
+  previewKey?: string | null
+  locked: boolean
+}>()
+const emit = defineEmits<{ saved: [] }>()
+const toast = useToast()
+const current = computed(() => r2DirectDomain(props.config))
+const mode = ref<'proxy' | 'direct'>(current.value ? 'direct' : 'proxy')
+const domain = ref(props.config.cdnUrl || '')
+const dirty = computed(
+  () =>
+    mode.value !== (current.value ? 'direct' : 'proxy') ||
+    (mode.value === 'direct' &&
+      domain.value.trim() !== (props.config.cdnUrl || '')),
+)
+const checking = ref(false)
+const saving = ref(false)
+const error = ref('')
+const elapsed = ref<number | null>(null)
+const disabled = computed(() => checking.value || saving.value || props.locked)
+const modes = computed(() => [
+  {
+    label: '服务器中转',
+    value: 'proxy',
+    icon: 'lucide:server',
+    disabled: disabled.value,
+  },
+  {
+    label: 'CDN 直连',
+    value: 'direct',
+    icon: 'lucide:globe',
+    disabled: disabled.value,
+  },
+])
+useUnsavedChangesGuard(dirty)
+
+watch([mode, domain, () => props.previewKey], () => {
+  elapsed.value = null
+  error.value = ''
+})
+
+const readSettings = () => {
+  const parsed = r2DeliverySchema.safeParse({
+    deliveryMode: mode.value,
+    cdnUrl:
+      mode.value === 'direct'
+        ? domain.value.trim().replace(/\/+$/, '')
+        : props.config.cdnUrl || '',
+  })
+  if (parsed.success) return parsed.data
+  error.value = parsed.error.issues[0]?.message || '图片域名无效'
+}
+
+async function checkDirect() {
+  const settings = readSettings()
+  if (!settings || !props.previewKey) return false
+  checking.value = true
+  elapsed.value = null
+  error.value = ''
+  try {
+    const start = performance.now()
+    const image = new Image()
+    image.crossOrigin = 'anonymous'
+    image.referrerPolicy = 'no-referrer'
+    image.src = r2AssetUrl(props.previewKey, settings.cdnUrl)
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        image.decode(),
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(reject, 10000)
+        }),
+      ])
+    } finally {
+      clearTimeout(timeout)
+    }
+    elapsed.value = Math.round(performance.now() - start)
+    return true
+  } catch {
+    error.value =
+      '缩略图读取失败。请确认域名已绑定此桶，并在 R2 跨域规则中允许 ' +
+      window.location.origin +
+      ' 的 GET 请求。'
+    return false
+  } finally {
+    checking.value = false
+  }
+}
+
+function resetDelivery() {
+  mode.value = current.value ? 'direct' : 'proxy'
+  domain.value = props.config.cdnUrl || ''
+}
+
+async function save() {
+  if (disabled.value || !dirty.value) return
+  const settings = readSettings()
+  if (!settings) return
+  if (
+    mode.value === 'direct' &&
+    props.previewKey &&
+    elapsed.value === null &&
+    !(await checkDirect())
+  )
+    return
+  if (props.locked) return
+  saving.value = true
+  error.value = ''
+  try {
+    await $fetch('/api/system/settings/storage-config/' + props.providerId, {
+      method: 'PATCH',
+      body: settings,
+    })
+    domain.value = settings.cdnUrl
+    emit('saved')
+    toast.add({
+      title: mode.value === 'direct' ? '已开启 CDN 直连' : '已切回服务器中转',
+      color: 'success',
+    })
+  } catch {
+    error.value = '保存失败，请检查 R2 连接后重试。'
+  } finally {
+    saving.value = false
+  }
+}
+</script>
+
+<template>
+  <form
+    class="space-y-4 border-t border-default p-4 sm:p-5"
+    @submit.prevent="save"
+  >
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="min-w-0">
+        <h3 class="text-sm font-semibold text-highlighted">图片访问方式</h3>
+        <p class="mt-1 break-all text-xs text-muted">
+          当前：{{ current || '服务器中转' }}
+        </p>
+      </div>
+      <UTabs
+        v-model="mode"
+        :items="modes"
+        :content="false"
+        size="sm"
+        class="w-full sm:w-auto"
+        aria-label="图片访问方式"
+      />
+    </div>
+    <template v-if="mode === 'direct'">
+      <UFormField
+        label="R2 公开图片域名"
+        required
+      >
+        <div class="flex flex-col gap-2 sm:flex-row">
+          <UInput
+            v-model="domain"
+            type="url"
+            placeholder="https://img.example.com"
+            class="min-w-0 w-full sm:flex-1"
+            :disabled="disabled"
+            required
+          />
+          <UButton
+            v-if="previewKey"
+            class="justify-center"
+            type="button"
+            icon="lucide:radio"
+            color="neutral"
+            variant="outline"
+            :disabled="disabled"
+            :loading="checking"
+            @click="void checkDirect()"
+            >测试直连</UButton
+          >
+        </div>
+      </UFormField>
+      <p class="text-xs leading-5 text-muted">
+        公开照片、缩略图和实况视频将从该域名加载。公开桶中的文件可凭链接访问，隐藏照片不能撤销已公开的链接。
+      </p>
+      <p
+        v-if="!previewKey"
+        class="text-sm text-warning"
+      >
+        暂无可测试的公开缩略图，域名尚未验证。
+      </p>
+      <p
+        v-else-if="elapsed !== null"
+        class="text-sm text-success"
+        role="status"
+      >
+        缩略图跨域读取成功 · {{ elapsed }} ms
+      </p>
+    </template>
+    <p
+      v-if="error"
+      class="break-words text-sm text-error"
+      role="alert"
+    >
+      {{ error }}
+    </p>
+    <div
+      v-if="dirty"
+      class="flex justify-end gap-2"
+    >
+      <UButton
+        color="neutral"
+        variant="ghost"
+        type="button"
+        :disabled="disabled"
+        @click="resetDelivery"
+        >撤销</UButton
+      >
+      <UButton
+        type="submit"
+        icon="lucide:check"
+        :disabled="disabled"
+        :loading="saving"
+        >保存访问方式</UButton
+      >
+    </div>
+  </form>
+</template>

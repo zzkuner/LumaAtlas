@@ -1,6 +1,4 @@
 <script lang="ts" setup>
-import { motion, AnimatePresence } from 'motion-v'
-
 interface UploadFile {
   file: File
   fileName: string
@@ -113,258 +111,91 @@ const toggleCollapsed = () => {
   emit('toggle')
 }
 
-// 清除已完成的文件
-const clearCompletedFiles = () => {
-  emit('clearCompleted')
-}
-
-// 清除所有文件
-const clearAllFiles = () => {
-  emit('clearAll')
-}
-
-// 统一的完成处理逻辑，避免重复通知
+const hasActive = computed(() => stats.value.active + stats.value.pending > 0)
+const failures = computed(() => stats.value.error + stats.value.blocked)
+watch(hasActive, (active) => {
+  if (active || failures.value) isCollapsed.value = false
+  else if (stats.value.completed === stats.value.total) isCollapsed.value = true
+})
 </script>
 
 <template>
-  <div
-    v-if="uploadingFiles.size > 0"
-    class="fixed inset-x-2 bottom-2 z-50 min-w-0 sm:inset-x-auto sm:right-6 sm:bottom-6 sm:w-md"
+  <section
+    v-if="stats.total"
+    class="min-w-0 rounded-lg border border-default bg-default"
+    aria-label="本次上传"
   >
-    <motion.div
-      class="bg-white dark:bg-neutral-900 rounded-xl shadow-2xl border border-neutral-200 dark:border-neutral-700 overflow-hidden"
-      :initial="{ opacity: 0, y: 100, scale: 0.9 }"
-      :animate="{ opacity: 1, y: 0, scale: 1 }"
-      :exit="{ opacity: 0, y: 100, scale: 0.9 }"
-      :transition="{ duration: 0.4, ease: 'backOut' }"
-      layout
-    >
-      <!-- 头部 -->
-      <motion.div
-        class="p-4 border-b border-neutral-200 dark:border-neutral-700 cursor-pointer"
-        :while-hover="{ backgroundColor: 'rgba(0,0,0,0.02)' }"
-        :while-tap="{ scale: 0.98 }"
+    <div class="flex items-center gap-2 px-3 py-2">
+      <button
+        type="button"
+        :aria-expanded="!isCollapsed"
+        class="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-sm font-medium"
         @click="toggleCollapsed"
       >
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-3">
-            <!-- 状态指示器 -->
-            <Icon
-              :name="
-                {
-                  primary: 'tabler:upload',
-                  success: 'tabler:circle-check',
-                  error: 'tabler:alert-circle',
-                  warning: 'tabler:alert-triangle',
-                  neutral: 'tabler:info-circle',
-                }[statusColor]
-              "
-              class="size-5"
-              :class="{
-                'text-blue-600 dark:text-blue-400': statusColor === 'primary',
-                'text-green-600 dark:text-green-400': statusColor === 'success',
-                'text-red-600 dark:text-red-400': statusColor === 'error',
-                'text-yellow-600 dark:text-yellow-400':
-                  statusColor === 'warning',
-                'text-neutral-600 dark:text-neutral-400':
-                  statusColor === 'neutral',
-              }"
-            />
-
-            <!-- 标题和统计 -->
-            <div>
-              <h3
-                class="font-semibold text-sm text-neutral-900 dark:text-neutral-100"
-              >
-                文件上传队列
-                <span class="text-neutral-500 dark:text-neutral-400">
-                  ({{ stats.total }})
-                </span>
-              </h3>
-
-              <div
-                class="flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400 mt-1"
-              >
-                <span
-                  v-if="stats.waiting > 0"
-                  class="text-neutral-600 dark:text-neutral-400"
-                >
-                  {{ stats.waiting }} 等待
-                </span>
-                <span
-                  v-if="stats.active > 0"
-                  class="text-blue-600 dark:text-blue-400"
-                >
-                  {{ stats.active }} 进行中
-                </span>
-                <span
-                  v-if="stats.completed > 0"
-                  class="text-green-600 dark:text-green-400"
-                >
-                  {{ stats.completed }} 完成
-                </span>
-                <span
-                  v-if="stats.error > 0"
-                  class="text-red-600 dark:text-red-400"
-                >
-                  {{ stats.error }} 失败
-                </span>
-                <span
-                  v-if="stats.skipped > 0"
-                  class="text-yellow-600 dark:text-yellow-400"
-                >
-                  {{ stats.skipped }} 跳过
-                </span>
-                <span
-                  v-if="stats.blocked > 0"
-                  class="text-red-600 dark:text-red-400"
-                >
-                  {{ stats.blocked }} 被阻止
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div class="flex items-center gap-2">
-            <!-- 整体进度 -->
-            <div
-              v-if="stats.active > 0"
-              class="text-xs text-neutral-500 dark:text-neutral-400 font-mono"
-            >
-              {{ overallProgress }}%
-            </div>
-
-            <!-- 折叠图标 -->
-            <motion.div
-              :animate="{ rotate: isCollapsed ? 0 : 180 }"
-              :transition="{ duration: 0.3 }"
-            >
-              <Icon
-                name="tabler:chevron-down"
-                class="size-5 text-neutral-500 dark:text-neutral-400 block"
-              />
-            </motion.div>
-          </div>
-        </div>
-
-        <!-- 整体进度条 -->
-        <motion.div
-          v-if="stats.active > 0"
-          class="mt-3"
-          :initial="{ opacity: 0, scaleX: 0 }"
-          :animate="{ opacity: 1, scaleX: 1 }"
-          :exit="{ opacity: 0, scaleX: 0 }"
-          :transition="{ duration: 0.3 }"
-          style="transform-origin: left"
+        <UIcon
+          :name="isCollapsed ? 'lucide:chevron-right' : 'lucide:chevron-down'"
+          class="size-4"
+        />
+        <span>上传 {{ stats.completed }} / {{ stats.total }}</span>
+        <span
+          v-if="hasActive"
+          class="text-xs text-primary"
+          >{{ Math.round(overallProgress) }}%</span
         >
-          <UProgress
-            :model-value="overallProgress"
-            :color="statusColor"
-          />
-        </motion.div>
-      </motion.div>
-
-      <!-- 文件列表 -->
-      <AnimatePresence>
-        <motion.div
-          v-if="!isCollapsed"
-          :initial="{ height: 0, opacity: 0 }"
-          :animate="{ height: 'auto', opacity: 1 }"
-          :exit="{ height: 0, opacity: 0 }"
-          :transition="{ duration: 0.3, ease: 'easeInOut' }"
-          class="max-h-[calc(100vh-25.3rem)] sm:max-h-150 overflow-hidden overflow-y-auto filelist-container"
+        <span
+          v-if="failures"
+          class="text-xs text-error"
+          >{{ failures }} 异常</span
         >
-          <div class="p-2 space-y-2">
-            <AnimatePresence mode="popLayout">
-              <UploadQueueItem
-                v-for="[fileId, uploadingFile] in uploadingFiles"
-                :key="fileId"
-                :uploading-file="uploadingFile"
-                :file-id="fileId"
-                @remove-file="emit('removeFile', $event)"
-              />
-            </AnimatePresence>
-          </div>
-        </motion.div>
-      </AnimatePresence>
-
-      <!-- 底部操作栏 -->
-      <AnimatePresence>
-        <motion.div
-          v-if="
-            !isCollapsed &&
-            (stats.completed > 0 ||
-              stats.error > 0 ||
-              stats.skipped > 0 ||
-              stats.blocked > 0)
-          "
-          :initial="{ opacity: 0, scaleY: 0 }"
-          :animate="{ opacity: 1, scaleY: 1 }"
-          :exit="{ opacity: 0, scaleY: 0 }"
-          :transition="{ duration: 0.3 }"
-          style="transform-origin: bottom"
-          class="p-3 border-t border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/50"
+        <span
+          v-if="stats.skipped"
+          class="text-xs text-muted"
+          >{{ stats.skipped }} 跳过</span
         >
-          <div class="flex items-center justify-between gap-2">
-            <div class="text-xs text-neutral-500 dark:text-neutral-400">
-              {{ stats.completed }} 完成, {{ stats.error }} 失败,
-              {{ stats.skipped }} 跳过, {{ stats.blocked }} 阻止
-            </div>
-
-            <div class="flex items-center gap-0.5">
-              <UButton
-                v-if="stats.completed > 0"
-                size="xs"
-                variant="ghost"
-                color="neutral"
-                @click="clearCompletedFiles"
-              >
-                清除已完成
-              </UButton>
-
-              <UButton
-                size="xs"
-                variant="ghost"
-                color="error"
-                icon="tabler:trash"
-                @click="clearAllFiles"
-              >
-                清除全部
-              </UButton>
-
-              <UButton
-                size="xs"
-                variant="ghost"
-                color="info"
-                icon="tabler:list-check"
-                @click="emit('goToQueue')"
-              >
-                队列管理
-              </UButton>
-            </div>
-          </div>
-        </motion.div>
-      </AnimatePresence>
-    </motion.div>
-  </div>
+      </button>
+      <UButton
+        variant="ghost"
+        color="neutral"
+        icon="lucide:list-checks"
+        title="处理任务"
+        aria-label="处理任务"
+        @click="emit('goToQueue')"
+      />
+      <UButton
+        v-if="!hasActive"
+        variant="ghost"
+        color="neutral"
+        icon="lucide:x"
+        title="关闭上传记录"
+        aria-label="关闭上传记录"
+        @click="emit('clearAll')"
+      />
+      <UButton
+        v-else-if="stats.completed"
+        variant="ghost"
+        color="neutral"
+        size="xs"
+        @click="emit('clearCompleted')"
+        >清除已完成</UButton
+      >
+    </div>
+    <UProgress
+      v-if="hasActive"
+      size="xs"
+      :model-value="overallProgress"
+      :color="statusColor"
+    />
+    <div
+      v-if="!isCollapsed"
+      class="max-h-[min(28dvh,18rem)] space-y-1 overflow-y-auto border-t border-default p-2"
+    >
+      <UploadQueueItem
+        v-for="[fileId, uploadingFile] in uploadingFiles"
+        :key="fileId"
+        :uploading-file="uploadingFile"
+        :file-id="fileId"
+        @remove-file="emit('removeFile', $event)"
+      />
+    </div>
+  </section>
 </template>
-
-<style scoped>
-/* 滚动条样式 */
-.filelist-container::-webkit-scrollbar {
-  width: 4px;
-}
-
-.filelist-container::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.filelist-container::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.2);
-  border-radius: 2px;
-}
-
-.dark .filelist-container::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
-}
-</style>

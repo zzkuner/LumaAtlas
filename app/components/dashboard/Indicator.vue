@@ -7,6 +7,7 @@ const props = withDefaults(
     value?: string | number
     icon?: string
     color?: keyof typeof colorSchemes
+    active?: boolean
     clickable?: boolean
   }>(),
   {
@@ -14,6 +15,7 @@ const props = withDefaults(
     value: undefined,
     icon: undefined,
     color: 'blue',
+    active: undefined,
     clickable: false,
   },
 )
@@ -53,44 +55,38 @@ const currentScheme = computed(() => colorSchemes[props.color])
   <component
     :is="clickable ? 'button' : 'div'"
     :type="clickable ? 'button' : undefined"
+    :aria-pressed="active"
     :class="[
-      'flex min-h-28 w-full items-center gap-4 rounded-md border border-neutral-200 bg-white p-4 text-left shadow-none dark:border-neutral-800 dark:bg-neutral-950',
-      clickable
-        ? 'cursor-pointer transition-colors hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:hover:bg-neutral-900'
-        : '',
+      'min-w-0 w-full rounded-lg border px-3 py-3 text-left sm:px-5 sm:py-4',
+      active ? 'border-primary bg-primary/5' : 'border-default bg-default',
+      clickable &&
+        'cursor-pointer transition-colors hover:border-primary/60 focus-visible:outline-primary',
     ]"
     @click="clickable ? emit('click') : undefined"
   >
-    <div
-      v-if="icon"
-      class="flex size-10 shrink-0 items-center justify-center rounded-md"
-      :class="currentScheme.icon"
-    >
+    <span class="flex items-center gap-2 text-xs font-medium text-muted">
+      <span
+        v-if="icon"
+        class="grid size-7 shrink-0 place-items-center rounded-md"
+        :class="currentScheme.icon"
+      >
+        <UIcon
+          :name="icon"
+          class="size-4"
+        />
+      </span>
+      {{ title }}
       <UIcon
-        :name="icon"
-        class="size-5"
+        v-if="clickable"
+        :name="active ? 'lucide:check' : 'lucide:chevron-right'"
+        class="ml-auto size-3.5 shrink-0"
       />
-    </div>
-    <div class="min-w-0 flex-1">
-      <p
-        v-if="title"
-        class="truncate text-xs font-medium text-neutral-500 dark:text-neutral-400"
-      >
-        {{ title }}
-      </p>
-      <p
-        v-if="!isNil(value)"
-        class="mt-1 truncate text-2xl font-semibold text-neutral-950 dark:text-white"
-      >
-        {{ value }}
-      </p>
-    </div>
-    <UIcon
-      v-if="clickable"
-      name="lucide:chevron-right"
-      class="size-4 shrink-0 text-neutral-400"
-    />
+    </span>
+    <span
+      v-if="!isNil(value)"
+      class="mt-2 block text-xl font-semibold tabular-nums text-highlighted sm:text-2xl"
+    >
+      {{ value }}
+    </span>
   </component>
 </template>
-
-<style scoped></style>

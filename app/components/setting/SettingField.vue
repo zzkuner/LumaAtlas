@@ -141,12 +141,12 @@ const isToggleField = computed(() => props.field.ui.type === 'toggle')
     v-if="isToggleField"
     class="border-b border-neutral-200 py-4 last:border-b-0 dark:border-neutral-800"
   >
-    <div class="flex items-start justify-between gap-6">
-      <div class="space-y-1">
+    <div class="flex items-start justify-between gap-3 sm:gap-6">
+      <div class="min-w-0 space-y-1">
         <p class="text-sm font-medium text-neutral-900 dark:text-neutral-100">
           {{ $t(labelKey) }}
         </p>
-        <p class="text-sm text-neutral-600 dark:text-neutral-400">
+        <p class="text-xs leading-5 text-muted">
           {{ $t(descriptionKey) }}
         </p>
         <p
@@ -177,7 +177,8 @@ const isToggleField = computed(() => props.field.ui.type === 'toggle')
     :ui="{
       container: 'w-full *:w-full',
       label: 'text-sm font-medium',
-      description: 'text-sm text-neutral-600 dark:text-neutral-400',
+      description: 'text-xs leading-5 text-muted',
+      help: 'text-xs leading-5 text-muted',
     }"
   >
     <component

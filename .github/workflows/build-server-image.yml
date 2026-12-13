@@ -31,8 +31,9 @@ jobs:
           load: true
           platforms: linux/amd64
           tags: lumaatlas:local
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # A rerun must work even when a remote BuildKit layer is unreadable.
+          cache-from: ${{ github.run_attempt == '1' && 'type=gha,scope=lumaatlas-server-amd64' || '' }}
+          cache-to: type=gha,scope=lumaatlas-server-amd64,mode=max,ignore-error=true
 
       - name: Export server image
         shell: bash

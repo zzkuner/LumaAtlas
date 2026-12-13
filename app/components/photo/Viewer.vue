@@ -432,7 +432,7 @@ watch(
 
 defineShortcuts({
   escape: () => {
-    emit('close')
+    if (props.isOpen && !showShareModal.value) emit('close')
   },
 })
 

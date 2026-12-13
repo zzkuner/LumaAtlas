@@ -146,6 +146,25 @@ const viewItems: Array<{
 const gallerySettingsOpen = ref(false)
 const desktopViewOpen = ref(false)
 const mobileLayoutOpen = ref(false)
+const mobileNav = ref<HTMLElement | null>(null)
+const { height: mobileNavHeight } = useElementSize(mobileNav)
+const canHover = useMediaQuery(
+  '(min-width: 1024px) and (hover: hover) and (pointer: fine)',
+)
+const tooltips = computed(() => ({
+  disabled: !canHover.value,
+  ignoreNonKeyboardFocus: true,
+}))
+// Leave the second row clear when a menu opens from the toolbar above it.
+const toolbarMenu = computed(() => ({
+  content: {
+    sideOffset: mobileNavHeight.value ? mobileNavHeight.value + 16 : 8,
+  },
+  ui: {
+    content:
+      'max-lg:max-h-[var(--reka-popover-content-available-height)] max-lg:overflow-y-auto',
+  },
+}))
 const currentViewItem = computed(
   () =>
     viewItems.find((item) => item.value === props.viewMode) || viewItems[0]!,
@@ -244,32 +263,32 @@ const {
     "
   >
     <div
-      class="mx-auto px-3 pt-2 sm:px-5 sm:pt-3 lg:px-7 lg:py-3"
+      class="mx-auto px-3 min-[360px]:px-4 sm:px-5 lg:px-7 lg:py-3"
       :style="{ maxWidth: resolvedMaxWidth }"
     >
       <div
-        class="flex min-h-10 items-center justify-between gap-1 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:gap-5"
+        class="flex min-h-10 items-center justify-between gap-1 max-lg:border-b max-lg:border-neutral-200/70 max-lg:py-2 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:gap-5 dark:max-lg:border-neutral-800/70"
       >
         <NuxtLink
           to="/"
-          class="inline-flex min-w-0 w-fit max-w-full items-center gap-1.5 text-neutral-950 sm:gap-2.5 dark:text-white"
+          class="inline-flex min-w-0 w-fit max-w-full items-center gap-1.5 text-neutral-950 min-[360px]:gap-2 sm:gap-2.5 dark:text-white"
         >
           <img
             v-if="siteLogo"
             :src="siteLogo"
             :alt="siteTitle"
-            class="size-7 shrink-0 rounded-full object-contain sm:size-8"
+            class="size-7 shrink-0 rounded-full object-contain min-[360px]:size-8"
           />
           <span
             v-else
-            class="grid shrink-0 place-items-center text-neutral-800 dark:text-neutral-100"
+            class="grid size-7 shrink-0 place-items-center text-neutral-800 min-[360px]:size-8 max-lg:rounded-full max-lg:bg-neutral-100 lg:size-7 dark:text-neutral-100 dark:max-lg:bg-neutral-900"
           >
             <Icon
               name="lucide:aperture"
-              class="size-6 sm:size-7"
+              class="size-5 lg:size-7"
             />
           </span>
-          <span class="font-brand truncate text-xl font-normal sm:text-2xl">{{
+          <span class="font-brand truncate text-lg font-normal sm:text-2xl">{{
             siteTitle
           }}</span>
         </NuxtLink>
@@ -290,7 +309,7 @@ const {
         </nav>
 
         <div
-          class="gallery-tools flex shrink-0 items-center gap-0.5 justify-self-end font-sans"
+          class="gallery-tools flex shrink-0 items-center justify-self-end font-sans min-[360px]:gap-0.5"
         >
           <div
             v-if="showGalleryControls"
@@ -300,6 +319,7 @@ const {
               v-for="item in layoutItems"
               :key="item.value"
               :text="item.label"
+              v-bind="tooltips"
             >
               <UButton
                 :icon="item.icon"
@@ -312,8 +332,14 @@ const {
               />
             </UTooltip>
 
-            <UPopover v-if="layoutMode !== 'big'">
-              <UTooltip text="显示列数">
+            <UPopover
+              v-if="layoutMode !== 'big'"
+              v-bind="toolbarMenu"
+            >
+              <UTooltip
+                text="显示列数"
+                v-bind="tooltips"
+              >
                 <UButton
                   icon="lucide:columns-3"
                   size="sm"
@@ -356,17 +382,16 @@ const {
           <UPopover
             v-if="showGalleryControls"
             v-model:open="mobileLayoutOpen"
+            v-bind="toolbarMenu"
             class="sm:hidden"
           >
-            <UTooltip :text="currentLayoutItem.label">
-              <UButton
-                :icon="currentLayoutItem.icon"
-                size="sm"
-                color="neutral"
-                variant="ghost"
-                :aria-label="`布局：${currentLayoutItem.label}`"
-              />
-            </UTooltip>
+            <UButton
+              :icon="currentLayoutItem.icon"
+              size="sm"
+              color="neutral"
+              variant="ghost"
+              :aria-label="`布局：${currentLayoutItem.label}`"
+            />
             <template #content>
               <div
                 class="w-[min(20rem,calc(100vw-2rem))] bg-default p-3 font-sans"
@@ -428,8 +453,14 @@ const {
             v-if="showGalleryControls"
             class="hidden sm:block"
           >
-            <UPopover v-model:open="desktopViewOpen">
-              <UTooltip text="浏览">
+            <UPopover
+              v-model:open="desktopViewOpen"
+              v-bind="toolbarMenu"
+            >
+              <UTooltip
+                text="浏览"
+                v-bind="tooltips"
+              >
                 <UButton
                   :icon="currentViewItem.icon"
                   size="sm"
@@ -489,15 +520,13 @@ const {
                 body: 'p-0 sm:p-0',
               }"
             >
-              <UTooltip text="浏览">
-                <UButton
-                  :icon="currentViewItem.icon"
-                  size="sm"
-                  color="neutral"
-                  :variant="viewMode === 'all' ? 'ghost' : 'soft'"
-                  aria-label="浏览"
-                />
-              </UTooltip>
+              <UButton
+                :icon="currentViewItem.icon"
+                size="sm"
+                color="neutral"
+                :variant="viewMode === 'all' ? 'ghost' : 'soft'"
+                aria-label="浏览"
+              />
 
               <template #body>
                 <div
@@ -543,8 +572,14 @@ const {
             </UDrawer>
           </div>
 
-          <UPopover v-if="showGalleryControls">
-            <UTooltip :text="$t('ui.action.filter.tooltip')">
+          <UPopover
+            v-if="showGalleryControls"
+            v-bind="toolbarMenu"
+          >
+            <UTooltip
+              :text="$t('ui.action.filter.tooltip')"
+              v-bind="tooltips"
+            >
               <UChip
                 inset
                 size="sm"
@@ -567,8 +602,14 @@ const {
             </template>
           </UPopover>
 
-          <UPopover v-if="showGalleryControls">
-            <UTooltip :text="$t('ui.action.sort.tooltip')">
+          <UPopover
+            v-if="showGalleryControls"
+            v-bind="toolbarMenu"
+          >
+            <UTooltip
+              :text="$t('ui.action.sort.tooltip')"
+              v-bind="tooltips"
+            >
               <UButton
                 :icon="currentSortIcon"
                 size="sm"
@@ -602,7 +643,10 @@ const {
             </template>
           </UPopover>
 
-          <UTooltip :text="$t('ui.action.theme.tooltip')">
+          <UTooltip
+            :text="$t('ui.action.theme.tooltip')"
+            v-bind="tooltips"
+          >
             <UButton
               :icon="isDark ? 'lucide:sun' : 'lucide:moon'"
               size="sm"
@@ -616,14 +660,15 @@ const {
       </div>
 
       <nav
-        class="gallery-nav scrollbar-hidden flex items-center justify-center gap-7 overflow-x-auto font-sans text-[14px] text-neutral-500 lg:hidden dark:text-neutral-400"
+        ref="mobileNav"
+        class="scrollbar-hidden -mx-2 flex items-center gap-2 overflow-x-auto font-sans text-sm text-neutral-500 lg:hidden dark:text-neutral-400"
         aria-label="Primary navigation"
       >
         <NuxtLink
           v-for="item in navItems.filter((item) => item.visible)"
           :key="item.to"
           :to="item.to"
-          class="shrink-0"
+          class="flex min-h-11 shrink-0 items-center px-2 transition-colors hover:text-neutral-950 dark:hover:text-white"
           active-class="text-neutral-950 dark:text-white"
         >
           {{ item.label }}
@@ -668,11 +713,14 @@ const {
     height: 1.1rem;
   }
 }
-@media (max-width: 639px) {
+@media (max-width: 1023px) {
   .gallery-tools :deep(button) {
     justify-content: center;
     min-width: 2.125rem;
     min-height: 2.5rem;
+  }
+  .gallery-layout :deep(button) {
+    min-height: 2rem;
   }
 }
 </style>

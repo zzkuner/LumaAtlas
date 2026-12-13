@@ -1,6 +1,7 @@
 import type { R2StorageConfig } from '~~/shared/types/storage'
 import {
   r2AssetUrl,
+  r2DeliveryMode,
   r2DirectDomain,
 } from '../../../../shared/utils/r2-delivery'
 import type {
@@ -10,6 +11,9 @@ import type {
 } from '../interfaces'
 import { isSupportedImageKey } from '../image-formats'
 import { ThumbnailCache } from '../thumbnail-cache'
+
+const isThumbnail = (key: string) =>
+  /(?:^|\/)thumbnails\/[^/]+\.webp$/i.test(key)
 import { S3StorageProvider } from './s3'
 
 export class R2StorageProvider implements StorageProvider {
@@ -54,7 +58,7 @@ export class R2StorageProvider implements StorageProvider {
   }
 
   openForDelivery(key: string): Promise<StorageAsset | null> {
-    if (/(?:^|\/)thumbnails\/[^/]+\.webp$/i.test(key)) {
+    if (isThumbnail(key)) {
       return this.thumbnails.read(key, () => this.s3.get(key))
     }
     return this.s3.openForDelivery(key)
@@ -75,6 +79,9 @@ export class R2StorageProvider implements StorageProvider {
   }
 
   getPublicUrl(key: string): string {
+    if (!isThumbnail(key) && r2DeliveryMode(this.config) !== 'direct') {
+      return r2AssetUrl(key)
+    }
     return r2AssetUrl(key, r2DirectDomain(this.config))
   }
 

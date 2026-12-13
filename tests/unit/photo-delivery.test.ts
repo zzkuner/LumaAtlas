@@ -4,7 +4,10 @@ import { r2DeliverySchema } from '../../shared/types/storage'
 import { withPhotoDelivery } from '../../server/services/storage/photo-delivery'
 
 const cdnUrl = 'https://img.example.com/'
-const eventFor = (deliveryMode?: 'proxy' | 'direct', provider = 'r2') =>
+const eventFor = (
+  deliveryMode?: 'proxy' | 'preview' | 'direct',
+  provider = 'r2',
+) =>
   ({
     context: {
       storage: {
@@ -44,7 +47,6 @@ describe('R2 photo delivery', () => {
       cdnUrl + 'photos/thumbnails/960.webp',
     )
     expect(photo.thumbnailVariants[0]?.url).toMatch(/^\/image\//)
-    expect(withPhotoDelivery(eventFor(), photo)).toEqual(direct)
 
     const proxy = withPhotoDelivery(eventFor('proxy'), direct)
     expect(proxy.originalUrl).toBe('/image/photos/%E4%B8%80%20100%25.jpg')
@@ -55,6 +57,22 @@ describe('R2 photo delivery', () => {
       withPhotoDelivery(eventFor('direct'), { ...photo, isVisible: false })
         .thumbnailUrl,
     ).toBe(proxy.thumbnailUrl)
+  })
+
+  it('keeps scripted reads same-origin until a CDN has been verified for CORS', () => {
+    const preview = withPhotoDelivery(eventFor('preview'), photo)
+    expect(withPhotoDelivery(eventFor(), photo)).toEqual(preview)
+    expect(preview.thumbnailUrl).toBe(cdnUrl + photo.thumbnailKey)
+    expect(preview.thumbnailVariants[0]?.url).toBe(
+      cdnUrl + 'photos/thumbnails/960.webp',
+    )
+    expect(preview.analysisThumbnailUrl).toBe('/image/' + photo.thumbnailKey)
+    expect(preview.originalUrl).toMatch(/^\/image\//)
+    expect(preview.livePhotoVideoUrl).toBe('/image/' + photo.livePhotoVideoKey)
+    expect(
+      r2DeliverySchema.safeParse({ deliveryMode: 'preview', cdnUrl: '' })
+        .success,
+    ).toBe(false)
   })
 
   it('preserves non-R2 assets, external imports and browser-friendly JPEG conversions', () => {

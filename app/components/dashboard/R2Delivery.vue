@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { r2DeliverySchema, type R2StorageConfig } from '~~/shared/types/storage'
-import { r2AssetUrl, r2DirectDomain } from '~~/shared/utils/r2-delivery'
+import { r2AssetUrl, r2DeliveryMode } from '~~/shared/utils/r2-delivery'
 
 const props = defineProps<{
   providerId: number
@@ -10,13 +10,14 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ saved: [] }>()
 const toast = useToast()
-const current = computed(() => r2DirectDomain(props.config))
-const mode = ref<'proxy' | 'direct'>(current.value ? 'direct' : 'proxy')
+const current = computed(() => r2DeliveryMode(props.config))
+const mode = ref(current.value)
+const labels = { proxy: '本站中转', preview: '缩略图直连', direct: '全部直连' }
 const domain = ref(props.config.cdnUrl || '')
 const dirty = computed(
   () =>
-    mode.value !== (current.value ? 'direct' : 'proxy') ||
-    (mode.value === 'direct' &&
+    mode.value !== current.value ||
+    (mode.value !== 'proxy' &&
       domain.value.trim() !== (props.config.cdnUrl || '')),
 )
 const checking = ref(false)
@@ -26,13 +27,19 @@ const elapsed = ref<number | null>(null)
 const disabled = computed(() => checking.value || saving.value || props.locked)
 const modes = computed(() => [
   {
-    label: '服务器中转',
+    label: labels.proxy,
     value: 'proxy',
     icon: 'lucide:server',
     disabled: disabled.value,
   },
   {
-    label: 'CDN 直连',
+    label: labels.preview,
+    value: 'preview',
+    icon: 'lucide:images',
+    disabled: disabled.value,
+  },
+  {
+    label: labels.direct,
     value: 'direct',
     icon: 'lucide:globe',
     disabled: disabled.value,
@@ -49,7 +56,7 @@ const readSettings = () => {
   const parsed = r2DeliverySchema.safeParse({
     deliveryMode: mode.value,
     cdnUrl:
-      mode.value === 'direct'
+      mode.value !== 'proxy'
         ? domain.value.trim().replace(/\/+$/, '')
         : props.config.cdnUrl || '',
   })
@@ -66,7 +73,7 @@ async function checkDirect() {
   try {
     const start = performance.now()
     const image = new Image()
-    image.crossOrigin = 'anonymous'
+    if (settings.deliveryMode === 'direct') image.crossOrigin = 'anonymous'
     image.referrerPolicy = 'no-referrer'
     image.src = r2AssetUrl(props.previewKey, settings.cdnUrl)
     let timeout: ReturnType<typeof setTimeout> | undefined
@@ -83,6 +90,10 @@ async function checkDirect() {
     elapsed.value = Math.round(performance.now() - start)
     return true
   } catch {
+    if (settings.deliveryMode === 'preview') {
+      error.value = '图片加载失败，请检查域名是否绑定到当前存储桶。'
+      return false
+    }
     error.value =
       '缩略图读取失败。请确认域名已绑定此桶，并在 R2 跨域规则中允许 ' +
       window.location.origin +
@@ -94,7 +105,7 @@ async function checkDirect() {
 }
 
 function resetDelivery() {
-  mode.value = current.value ? 'direct' : 'proxy'
+  mode.value = current.value
   domain.value = props.config.cdnUrl || ''
 }
 
@@ -103,7 +114,7 @@ async function save() {
   const settings = readSettings()
   if (!settings) return
   if (
-    mode.value === 'direct' &&
+    mode.value !== 'proxy' &&
     props.previewKey &&
     elapsed.value === null &&
     !(await checkDirect())
@@ -120,7 +131,7 @@ async function save() {
     domain.value = settings.cdnUrl
     emit('saved')
     toast.add({
-      title: mode.value === 'direct' ? '已开启 CDN 直连' : '已切回服务器中转',
+      title: '已切换到' + labels[mode.value],
       color: 'success',
     })
   } catch {
@@ -140,19 +151,20 @@ async function save() {
       <div class="min-w-0">
         <h3 class="text-sm font-semibold text-highlighted">图片访问方式</h3>
         <p class="mt-1 break-all text-xs text-muted">
-          当前：{{ current || '服务器中转' }}
+          当前：{{ labels[current] }}
         </p>
       </div>
       <UTabs
         v-model="mode"
         :items="modes"
         :content="false"
+        :ui="{ leadingIcon: 'hidden sm:inline-block', trigger: 'px-1 sm:px-3' }"
         size="sm"
         class="w-full sm:w-auto"
         aria-label="图片访问方式"
       />
     </div>
-    <template v-if="mode === 'direct'">
+    <template v-if="mode !== 'proxy'">
       <UFormField
         label="R2 公开图片域名"
         required
@@ -181,7 +193,12 @@ async function save() {
         </div>
       </UFormField>
       <p class="text-xs leading-5 text-muted">
-        公开照片、缩略图和实况视频将从该域名加载。公开桶中的文件可凭链接访问，隐藏照片不能撤销已公开的链接。
+        {{
+          mode === 'direct'
+            ? '公开照片、缩略图和实况视频都从图片域名加载。'
+            : '缩略图从图片域名加载，原图和实况视频经本站中转。'
+        }}
+        公开桶中的文件可凭链接访问，隐藏照片不能撤销已公开的链接。
       </p>
       <p
         v-if="!previewKey"
@@ -194,7 +211,8 @@ async function save() {
         class="text-sm text-success"
         role="status"
       >
-        缩略图跨域读取成功 · {{ elapsed }} ms
+        {{ mode === 'direct' ? '缩略图跨域读取成功' : '缩略图加载成功' }} ·
+        {{ elapsed }} ms
       </p>
     </template>
     <p

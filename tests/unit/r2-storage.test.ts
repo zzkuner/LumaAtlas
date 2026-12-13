@@ -44,9 +44,18 @@ describe('Cloudflare R2 storage', () => {
     const withDomain = new R2StorageProvider({
       ...config,
       cdnUrl: 'https://img.example.com/',
+      deliveryMode: 'direct',
     })
     expect(withDomain.getPublicUrl('photos/a.jpg')).toBe(
       'https://img.example.com/photos/a.jpg',
+    )
+    const preview = new R2StorageProvider({
+      ...config,
+      cdnUrl: 'https://img.example.com',
+    })
+    expect(preview.getPublicUrl('photos/a.jpg')).toBe('/image/photos/a.jpg')
+    expect(preview.getPublicUrl('photos/thumbnails/a.webp')).toBe(
+      'https://img.example.com/photos/thumbnails/a.webp',
     )
   })
 

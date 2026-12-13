@@ -6,7 +6,7 @@ import type { KVData } from './KVRenderer.vue'
 import { formatCameraInfo, formatLensInfo } from '~/utils/camera'
 
 interface Props {
-  currentPhoto: Photo
+  currentPhoto: Photo & { analysisThumbnailUrl?: string }
   exifData?: NeededExif | null
   onClose?: () => void
   allowShare?: boolean
@@ -879,7 +879,11 @@ const handlePhotoSaved = async () => {
         >
           {{ $t('photoDetail.analysis.title') }}
         </h4>
-        <PhotoVisualAnalysis :thumbnail-url="currentPhoto.thumbnailUrl" />
+        <PhotoVisualAnalysis
+          :thumbnail-url="
+            currentPhoto.analysisThumbnailUrl || currentPhoto.thumbnailUrl
+          "
+        />
       </div>
 
       <div class="space-y-2">
@@ -891,7 +895,9 @@ const handlePhotoSaved = async () => {
 
         <Histogram
           v-if="currentPhoto.thumbnailUrl"
-          :thumbnail-url="currentPhoto.thumbnailUrl"
+          :thumbnail-url="
+            currentPhoto.analysisThumbnailUrl || currentPhoto.thumbnailUrl
+          "
         />
       </div>
 

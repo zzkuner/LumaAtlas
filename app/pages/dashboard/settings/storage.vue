@@ -504,7 +504,7 @@ const storageFieldsConfig = computed<Record<string, any>>(() => {
         cdnUrl: {
           label: '公开图片域名（可选）',
           description:
-            '留空时由本站代理读取私有桶；填写已绑定 R2 桶的 HTTPS 自定义域名可加速访问。',
+            '填写已绑定 R2 的 HTTPS 域名后，默认使用缩略图直连。留空则经本站中转。',
           placeholder: 'https://images.example.com',
         },
         deliveryMode: { hidden: true },

@@ -34,13 +34,15 @@ export const r2DomainSchema = z
     }
   }, '请输入 HTTPS 图片域名，不含账号、参数或锚点')
 
+const r2DeliveryMode = z.enum(['direct', 'preview', 'proxy'])
+
 export const r2DeliverySchema = z
   .object({
-    deliveryMode: z.enum(['direct', 'proxy']),
+    deliveryMode: r2DeliveryMode,
     cdnUrl: r2DomainSchema,
   })
   .refine(
-    (config) => config.deliveryMode !== 'direct' || config.cdnUrl.length > 0,
+    (config) => config.deliveryMode === 'proxy' || config.cdnUrl.length > 0,
     {
       path: ['cdnUrl'],
       message: '直连模式需要填写图片域名',
@@ -66,7 +68,7 @@ export const r2StorageConfigSchema = z.object({
     .regex(/^[a-zA-Z0-9][a-zA-Z0-9/_-]*$/)
     .default('photos'),
   cdnUrl: r2DomainSchema.optional(),
-  deliveryMode: z.enum(['direct', 'proxy']).optional(),
+  deliveryMode: r2DeliveryMode.optional(),
 })
 
 export const localStorageConfigSchema = z.object({
